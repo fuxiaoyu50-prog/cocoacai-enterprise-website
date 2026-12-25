@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.trae/
+.trae-html-share-packages/
+.screenshots/
+exec.json
+.env
+*.log
+.DS_Store
+Thumbs.db
