@@ -56,13 +56,22 @@ test('CORS：生产仅白名单，开发放行 localhost', () => {
   assert.strictEqual(dev('https://evil.example.com'), false);
 });
 
-test('上传校验：类型白名单与大小限制', () => {
-  assert.doesNotThrow(() => assertUpload('水单.jpg', 'image/jpeg', 1024));
-  assert.doesNotThrow(() => assertUpload('协议.PDF', 'application/pdf', 1024));
-  assert.throws(() => assertUpload('evil.exe', 'application/octet-stream', 1024), /仅支持/);
-  assert.throws(() => assertUpload('a.html', 'text/html', 1024));
-  assert.throws(() => assertUpload('a.jpg', 'text/html', 1024), /不支持/);
-  assert.throws(() => assertUpload('a.jpg', 'image/jpeg', 21 * 1024 * 1024), /20MB/);
+test('上传校验：类型白名单、大小限制与真实签名一致性', () => {
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(8)]);
+  assert.doesNotThrow(() => assertUpload('水单.jpg', 'image/jpeg', jpg.length, jpg));
+  assert.doesNotThrow(() => assertUpload('协议.PDF', 'application/pdf', pdf.length, pdf));
+  assert.doesNotThrow(() => assertUpload('图.png', 'image/png', png.length, png));
+  // octet-stream：不信任 MIME，仅凭扩展名+真实签名放行
+  assert.doesNotThrow(() => assertUpload('水单.jpg', 'application/octet-stream', jpg.length, jpg));
+  assert.throws(() => assertUpload('evil.exe', 'application/octet-stream', 1024, jpg), /仅支持/);
+  assert.throws(() => assertUpload('a.html', 'text/html', 1024, jpg));
+  assert.throws(() => assertUpload('a.jpg', 'text/html', jpg.length, jpg), /不支持/);
+  assert.throws(() => assertUpload('a.jpg', 'image/jpeg', 21 * 1024 * 1024, jpg), /20MB/);
+  // 扩展名与真实内容不匹配 / 伪造内容
+  assert.throws(() => assertUpload('伪装.jpg', 'image/jpeg', png.length, png), /不一致/);
+  assert.throws(() => assertUpload('脚本.jpg', 'image/jpeg', 14, Buffer.from('<html>bad-content</html>')), /无法识别/);
 });
 
 test('超管判断：只认权限记录，不认用户名', () => {
@@ -82,4 +91,42 @@ test('生产环境缺少 JWT_SECRET 时拒绝启动', () => {
   }
   assert.strictEqual(code, 1, '应当以退出码 1 拒绝启动');
   assert.match(out, /JWT_SECRET/);
+});
+
+test('生产环境 JWT_SECRET 长度不足 32 时拒绝启动', () => {
+  const env = { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'too-short' };
+  let code = 0; let out = '';
+  try {
+    execFileSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '../server/server.js'))})`], { env, timeout: 15000, stdio: 'pipe' });
+  } catch (e) {
+    code = e.status; out = String(e.stderr || '') + String(e.stdout || '');
+  }
+  assert.strictEqual(code, 1);
+  assert.match(out, /JWT_SECRET/);
+});
+
+test('生产环境初始化管理员缺少 ADMIN_PWD/BONDED_PWD 时拒绝初始化', async () => {
+  const lark = require('../server/lark');
+  const orig = lark.listRecords;
+  lark.listRecords = async () => []; // 模拟空用户表，避免网络
+  const envBackup = { NODE_ENV: process.env.NODE_ENV, ADMIN_PWD: process.env.ADMIN_PWD, BONDED_PWD: process.env.BONDED_PWD };
+  process.env.NODE_ENV = 'production';
+  delete process.env.ADMIN_PWD; delete process.env.BONDED_PWD;
+  try {
+    await assert.rejects(() => data.seedUsers(), /ADMIN_PWD/);
+  } finally {
+    lark.listRecords = orig;
+    if (envBackup.NODE_ENV === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = envBackup.NODE_ENV;
+    if (envBackup.ADMIN_PWD !== undefined) process.env.ADMIN_PWD = envBackup.ADMIN_PWD;
+    if (envBackup.BONDED_PWD !== undefined) process.env.BONDED_PWD = envBackup.BONDED_PWD;
+  }
+});
+
+test('客户端 IP：默认仅信 socket，TRUST_PROXY=1 时才采信 X-Forwarded-For 首跳', () => {
+  const { resolveClientIp } = require('../server/security');
+  const req = { socket: { remoteAddress: '10.0.0.1' }, headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' } };
+  assert.strictEqual(resolveClientIp(req, false), '10.0.0.1');
+  assert.strictEqual(resolveClientIp(req, true), '1.2.3.4');
+  const noXff = { socket: { remoteAddress: '10.0.0.1' }, headers: {} };
+  assert.strictEqual(resolveClientIp(noXff, true), '10.0.0.1');
 });

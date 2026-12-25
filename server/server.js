@@ -301,7 +301,7 @@ route('POST', '/api/sales-records/:id/agreement', h(async (req, res, id) => {
   if (!buf.length) { send(res, 400, { error: '未收到文件内容' }); return; }
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '采购销售协议').split(/[\\/]/).pop();
-  security.assertUpload(fileName, req.headers['content-type'], buf.length);
+  security.assertUpload(fileName, req.headers['content-type'], buf.length, buf);
   send(res, 200, await data.uploadSalesAgreement(id, fileName, buf, req.headers['content-type']));
 }));
 route('GET', '/api/audit', h(async (req, res) => {
@@ -319,7 +319,7 @@ route('POST', '/api/change-password', h(async (req, res) => {
 
 // ---------- 公开：客户自助下单（微信端） ----------
 function clientIp(req) {
-  return req.socket.remoteAddress || 'unknown';
+  return security.resolveClientIp(req, process.env.TRUST_PROXY === '1');
 }
 
 route('GET', '/api/public/captcha', h(async (req, res) => {
@@ -500,7 +500,7 @@ route('POST', '/api/shop/orders/:id/proof', h(async (req, res, id) => {
   if (!buf.length) return send(res, 400, { error: '未收到文件内容' });
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '付款水单').split(/[\\/]/).pop();
-  security.assertUpload(fileName, req.headers['content-type'], buf.length);
+  security.assertUpload(fileName, req.headers['content-type'], buf.length, buf);
   send(res, 200, await data.uploadShopProof(cust.code, id, fileName, buf, req.headers['content-type']));
 }));
 route('GET', '/api/shop/orders/:id/proof', h(async (req, res, id) => {
