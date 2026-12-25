@@ -62,3 +62,12 @@
 5. 生产发布本次安全整改（独立于 T1，可先行）。
 
 **T0 到此暂停，等待审查批准。**
+
+---
+
+## 补充（2026-12-26 同日第二批）
+
+- T0.8 架构一致性与产业数据模型补充已完成：见 `T0_8_REVIEW_REPORT.md`（超管单一事实源、14 张新表、34+2 建表规模、安全测试 11/11）。
+- 安全发布准备已完成（未部署）：`SECURITY_RELEASE_PLAN.md`、`PUBLIC_REPOSITORY_SECURITY_REPORT.md`，工作分支 `release/security-t0`。
+- 云资源方案：`CLOUD_INFRASTRUCTURE_PLAN.md`（未采购）。
+- 阶段汇总：`PHASE_0_EXECUTION_REPORT.md`。负责人已确认：PostgreSQL、仓库 Public、安全整改优先部署（待窗口）、云资源暂不采购、T1 待 T0.8 复审后启动。

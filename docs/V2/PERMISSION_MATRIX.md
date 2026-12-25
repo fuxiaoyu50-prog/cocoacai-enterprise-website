@@ -8,7 +8,7 @@
 - 单元格表示最大默认能力，仍需满足对象状态机、字段级限制、数据范围和审批约束。
 - Super Admin 的 `R/W/A` 不表示可查看密码哈希、完整令牌等永不应读的秘密。
 
-角色缩写：`SA` Super Admin，`MGT` Management，`SAL` Sales，`PUR` Procurement，`WH` Warehouse，`PROD` Production，`QA` Quality，`FIN` Finance，`CUS` Customer。
+角色缩写：`SA` Super Admin（`SUPER_ADMIN`），`MGT` Management，`SAL` Sales，`PUR` Procurement，`WH` Warehouse，`PROD` Production，`QA` Quality，`FIN` Finance，`CUS` Customer。
 
 ## 2. 页面 / API / 读写审批矩阵
 
@@ -39,10 +39,12 @@
 | 发货执行与物流 | 发货页；`/shipments/:id/ship` | R/W/A | R | R(负责) | — | R/W(授权仓) | — | R(必要) | R | R(本企物流) | 仓库可改物流，不可改成交金额 |
 | 付款水单 | 收款页；`/orders/:id/proof` | R/A | R(必要) | R(负责，可脱敏) | — | — | — | — | R/A | R/W(本企) | 仅 FIN/SA 默认确认收款 |
 | 支付确认 | 财务页；`/orders/:id/confirm-payment` | R/A | R | R(状态) | — | — | — | — | R/A | R(本企状态) | 只改 payment_status，不直接发货 |
-| 用户与角色 | 设置页；`/users`、`/roles` | R/W/A | R(按需) | — | — | — | — | — | — | — | 不返回哈希；高危授权二次认证 |
-| 权限配置 | 权限页；`/permissions`、`/role-permissions` | R/W/A | R | — | — | — | — | — | — | — | 变更记录前后差异 |
+| 用户与角色 | 设置页；`/users`、`/roles` | R/W/A | R(按需) | — | — | — | — | — | — | — | 不返回哈希；`SUPER_ADMIN` 授予/撤销仅 SA 且需二次确认，其他角色即使拥有权限管理也为「—」 |
+| 权限配置 | 权限页；`/permissions`、`/role-permissions` | R/W/A | R | — | — | — | — | — | — | — | 普通管理员不得修改 `SUPER_ADMIN` 角色权限集；变更记录前后差异 |
 | 操作审计 | 日志页；`/audit-logs` | R | R(授权范围) | — | — | — | — | R(质量事件) | R(支付事件) | R(本企有限事件) | 日志只追加，导出另授权 |
 | 系统高危操作 | 运维页；受控运维接口 | A | — | — | — | — | — | — | — | — | 清空不走普通 API，需备份与双人复核 |
+
+**「角色与权限管理」特殊规则**：`SUPER_ADMIN` 角色授予/撤销仅 SA 且需二次确认（操作者重新输入本人密码）；MGT 等其他角色即使拥有权限管理也为「—」。普通管理员（含 `perm_admin`/`user_admin` 权限）也不得修改 `SUPER_ADMIN` 角色的权限集，最后一名 SUPER_ADMIN 不可被撤销。
 
 ## 3. 敏感数据字段级矩阵
 
@@ -79,7 +81,7 @@
 4. 客户查询在 SQL 层追加 customer_id；内部查询追加负责/仓库范围，禁止整表读取后过滤。
 5. 列表、详情、附件、统计和导出共享同一数据范围函数，并辅以 RLS。
 6. 财务确认只改变支付状态；实际发货由 Shipment 状态机和库存流水决定。
-7. 质量放行、库存调整、权限授予等审批写 AuditLog，并检查提交人与审批人分离。
+7. 质量放行、库存调整和一般权限授予等审批写 AuditLog，并检查提交人与审批人分离；SUPER_ADMIN 授予/撤销按上述特殊规则执行。
 8. 所有批量操作逐项检查范围和状态，越权时不得静默跳过。
 
 ## 6. 最小越权测试集
@@ -90,3 +92,11 @@
 - CUS 即使篡改页面显示，也不能自行设置客户等级、成交单价、审核状态或支付状态。
 - Warehouse-A 不可写 Warehouse-B 流水；负责 SAL-A 不可读取未分配的 SAL-B 客户。
 - 无权限路由、批量混合越权、导出和附件下载均需纳入自动化回归。
+
+## 7. 超管单一事实源
+
+- V2 唯一授权事实源：系统角色 `roles.code='SUPER_ADMIN'` + `user_roles` 授予记录。
+- `users.is_super` 不再是授权依据，仅作为 V1 `users` 表「是否超管」字段的迁移来源列保留，迁移完成后废弃（只读存档）。
+- 仅现有 SUPER_ADMIN 成员可授予/撤销该角色；普通管理员（含 `perm_admin`/`user_admin` 权限）不得授予、撤销 SUPER_ADMIN，也不得修改 SUPER_ADMIN 角色的权限集；系统必须始终至少保留 1 名 SUPER_ADMIN（最后一名不可被撤销）。
+- 高危角色变更：二次确认（操作者重新输入本人密码）+ 审计日志（操作人/对象/变更前后值/时间/IP）。消除 `is_super` 与 Super Admin 双重授权歧义：登录鉴权、页面权限、API 校验全部只查角色，不再并行判断 `is_super` 标志。
+- V1 迁移：`users.是否超管='是'` 的账号自动授予 SUPER_ADMIN；迁移后核验：名单与人数比对、逐账号登录验证、权限矩阵抽查、确认无用户名硬编码（V1 代码已完成该整改）。

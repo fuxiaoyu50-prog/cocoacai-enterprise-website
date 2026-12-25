@@ -1,0 +1,51 @@
+# Phase 0 执行汇总报告（PHASE_0_EXECUTION_REPORT）
+
+日期：2026-12-26 ｜ 分支：release/security-t0 ｜ 状态：全部任务完成，暂停等待审查
+
+## 1. 安全整改准备完成情况（任务 A）
+
+- A1：main 干净，创建 `release/security-t0`；安全整改 346661f（main 已有）+ T0.8 加固 d8d6a4a 均在该分支。
+- A2：安全模块业务接入逐行核实（非仅单测）：工作台登录限流 server.js:148-161、商城登录 450-460、工作台 JWT 校验 93、商城 JWT 校验 393、上传校验 304/503、CORS 白名单 905、客户端 IP 322；敏感 API 仍走 requirePerm 服务端校验。
+- A4：全 Git 历史 + 工作区扫描，无真实密钥/客户数据（详见 PUBLIC_REPOSITORY_SECURITY_REPORT.md）。
+- A5：SECURITY_RELEASE_PLAN.md 已成文（备份/环境变量/JWT 轮换/旧 Token 强制失效/重新登录/回归清单/回滚/发布后验证）。**未部署生产，等待批准。**
+
+## 2. 安全测试结果（任务 A3）
+
+命令：`node --test tests/`（本机 Node 26.13.1）。结果：**11 passed / 0 failed**。
+另：`node --check server/server.js server/data.js server/security.js` 通过。
+覆盖：scrypt、JWT 签名/过期/篡改、限流锁定/清零/解锁、CORS 生产/开发、上传扩展名+MIME+大小+真实签名+octet-stream、超管仅权限记录、生产缺/短 JWT_SECRET 拒启动、生产缺初始密码拒初始化、TRUST_PROXY 客户端 IP。
+失败项：无。
+
+## 3. Public 仓库风险扫描结果
+
+无 API Key/JWT/SMTP/飞书 secret/连接串/真实密码/客户数据；仅开发占位符与示例订单号。公开性分级与持续 Gitleaks 建议见 PUBLIC_REPOSITORY_SECURITY_REPORT.md。仓库按负责人决定保持 Public。
+
+## 4. 是否具备生产发布条件
+
+**技术上具备**：代码+测试+发布方案+回滚方案齐备，无数据变更、回滚零成本。
+**待批准+两项执行前提**：① 按 SECURITY_RELEASE_PLAN 第 3 节配置 exec.json（NODE_ENV/JWT_SECRET≥32/CORS_ORIGINS/TRUST_PROXY=1）；② 负责人批准发布窗口并提前通知用户重新登录。超管字段已核实补写（是否超管=是），该项已闭环。
+
+## 5. T0.8 架构补充完成情况（任务 B）
+
+8 份文档同步修订 + T0_8_REVIEW_REPORT.md：超管单一事实源、14 张新表（技术 4/供应链 4/规格 3/生产 2/质量 1）、ER 与字典同步、34+2 建表规模全文档一致、迁移依赖顺序明确、安全边界测试补齐。未编造任何产品规格/检测指标/产地业务数据。
+
+## 6. 云资源方案对比（任务 C）
+
+CLOUD_INFRASTRUCTURE_PLAN.md（208 行）：阿里云/腾讯云/华为云 × 10 项能力对比；MVP/正式商用初期/增长扩展三档（规格/备份/可用性/扩容/迁移成本）；费用为量级估算并标注非实时报价、部分待询价；国内与巴西访问、数据安全、PG 迁移、文件与数据库分离专项评估；默认推荐阿里云。本轮未采购任何资源。
+
+## 7. 尚未解决的问题
+
+- 生产发布未执行（等批准）；V1 限流单实例；真实产业数据待企业补录。
+- 云资源未采购（T1 前置）；精确费用需三家按统一清单报价。
+
+## 8. 需要负责人确认的事项
+
+1. 批准安全发布（窗口时间）→ 我按 SECURITY_RELEASE_PLAN 执行并逐项回归。
+2. 批准 release/security-t0 合并 main（GPT/负责人复审后）。
+3. T0.8 第 8 节 4 项业务事项（单证保管/规格审核人/指标公开范围/损耗容差）。
+4. 云厂商与档位选择（可先按 MVP 档询价）。
+
+## 9. 是否建议进入 T1
+
+建议：**在安全发布完成、T0.8 复审通过、云资源到位后进入 T1**。T1 建表规模 34+2，首批迁移商城域，交付 Redis 限流/Outbox/库存对账，具体见 ROADMAP.md 与 T0_8_REVIEW_REPORT.md 第 7 节。
+在此之前保持暂停，不启动 T1。

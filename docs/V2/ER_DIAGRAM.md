@@ -6,6 +6,8 @@
 - 图中只保留识别关系所需字段；统一时间戳、软删除字段和完整属性见数据库设计与数据字典。
 - `UserRole`、`RolePermission`、`QuoteItem`、`PurchaseOrderItem` 是辅助关系实体。
 - `InventoryLot.parent_lot_id` 是自引用谱系；InventoryMovement 与 AuditLog 只追加。
+- T1 建表规模为 **20 个业务实体 + 14 个新增实体 = 34 张表**，另有 `user_roles`、`role_permissions` 两张关联表，合计 36 张物理表。
+- 超管仅由 `Role.code='SUPER_ADMIN'` 与有效 UserRole 判定；`User.is_super` 只保留为 V1 迁移来源，迁移后废弃。
 
 ## 2. Mermaid ER 图
 
@@ -14,6 +16,7 @@ erDiagram
   User {
     uuid id PK
     varchar username UK
+    boolean is_super
     integer token_version
   }
   Role {
@@ -102,6 +105,7 @@ erDiagram
     uuid sku_id FK
     varchar lot_no
     uuid parent_lot_id FK
+    uuid import_batch_id FK
     uuid production_batch_id FK
   }
   InventoryMovement {
@@ -138,6 +142,133 @@ erDiagram
     uuid actor_user_id FK
     uuid customer_id FK
     varchar action
+  }
+  RefreshSession {
+    uuid id PK
+    text subject_type
+    uuid user_id FK
+    uuid customer_id FK
+    char refresh_token_hash UK
+    uuid replaced_by FK
+    timestamptz expires_at
+    timestamptz revoked_at
+  }
+  IdempotencyKey {
+    uuid id PK
+    text subject_type
+    uuid subject_id
+    text route
+    char request_digest
+    text status
+    timestamptz expires_at
+  }
+  OutboxEvent {
+    uuid id PK
+    varchar aggregate_type
+    uuid aggregate_id
+    varchar event_type
+    text status
+    integer retry_count
+    integer max_retries
+    timestamptz next_retry_at
+  }
+  InventoryBalance {
+    uuid id PK
+    uuid lot_id FK
+    varchar warehouse_code
+    numeric quantity
+    numeric weight_kg
+    integer version
+    uuid last_movement_id FK
+  }
+  OriginRecord {
+    uuid id PK
+    varchar origin_country
+    varchar origin_region
+    uuid raw_material_supplier_id FK
+    varchar processing_factory
+    varchar supplier_lot_no
+  }
+  ImportBatch {
+    uuid id PK
+    varchar import_batch_no UK
+    uuid origin_record_id FK
+    varchar import_port
+    varchar customs_declaration_no
+    varchar import_country
+  }
+  ImportDocument {
+    uuid id PK
+    uuid import_batch_id FK
+    text document_type
+    uuid document_id FK
+    date issued_on
+    date valid_until
+  }
+  SupplierQualification {
+    uuid id PK
+    uuid supplier_id FK
+    varchar qualification_type
+    uuid document_id FK
+    text review_status
+    uuid reviewed_by FK
+    date valid_until
+  }
+  ProductSpecification {
+    uuid id PK
+    uuid product_id FK
+    integer version_no
+    text review_status
+    text storage_conditions
+    numeric shelf_life_value
+    varchar shelf_life_unit
+  }
+  SpecIngredient {
+    uuid id PK
+    uuid specification_id FK
+    varchar ingredient_name
+    numeric content_ratio
+    integer sort_order
+  }
+  SpecTestItem {
+    uuid id PK
+    uuid specification_id FK
+    varchar test_item
+    numeric target_value
+    numeric lower_limit
+    numeric upper_limit
+    varchar unit
+    text test_method
+    varchar measurement_basis
+  }
+  ProductionInput {
+    uuid id PK
+    uuid production_batch_id FK
+    uuid inventory_lot_id FK
+    numeric quantity
+    numeric weight_kg
+  }
+  ProductionOutput {
+    uuid id PK
+    uuid production_batch_id FK
+    uuid sku_id FK
+    uuid inventory_lot_id FK
+    numeric quantity
+    numeric weight_kg
+    numeric loss_weight_kg
+    text output_type
+  }
+  QualityResult {
+    uuid id PK
+    uuid quality_record_id FK
+    varchar test_item
+    numeric result_value
+    varchar unit
+    uuid specification_id FK
+    uuid spec_test_item_id FK
+    text item_result
+    uuid inspector_id FK
+    uuid reviewer_id FK
   }
 
   User ||--o{ UserRole : "获得"
@@ -177,6 +308,32 @@ erDiagram
   Customer ||--o{ Shipment : "客户隔离"
   User o|--o{ AuditLog : "操作人"
   Customer o|--o{ AuditLog : "客户上下文"
+  User o|--o{ RefreshSession : "员工会话"
+  Customer o|--o{ RefreshSession : "客户会话"
+  RefreshSession o|--o| RefreshSession : "轮换"
+  InventoryLot ||--o{ InventoryBalance : "仓库余额"
+  InventoryMovement o|--o{ InventoryBalance : "最后流水"
+  Supplier ||--o{ OriginRecord : "原料供应"
+  OriginRecord ||--o{ ImportBatch : "原料来源"
+  ImportBatch ||--o{ ImportDocument : "进口单证"
+  Document ||--o{ ImportDocument : "单证文件"
+  ImportBatch o|--o{ InventoryLot : "进口批次"
+  Supplier ||--o{ SupplierQualification : "供应商资质"
+  Document ||--o{ SupplierQualification : "资质文件"
+  User o|--o{ SupplierQualification : "资质审核"
+  Product ||--o{ ProductSpecification : "技术规格版本"
+  User o|--o{ ProductSpecification : "规格发布"
+  ProductSpecification ||--o{ SpecIngredient : "配料明细"
+  ProductSpecification ||--o{ SpecTestItem : "检测项目"
+  ProductionBatch ||--o{ ProductionInput : "多投料"
+  InventoryLot ||--o{ ProductionInput : "原料批"
+  ProductionBatch ||--o{ ProductionOutput : "多产出"
+  SKU ||--o{ ProductionOutput : "产出规格"
+  InventoryLot |o--o| ProductionOutput : "成品批"
+  QualityRecord ||--o{ QualityResult : "逐项结果"
+  ProductSpecification ||--o{ QualityResult : "适用规格"
+  SpecTestItem o|--o{ QualityResult : "适用检测项"
+  User o|--o{ QualityResult : "检验与审核"
 ```
 
 ## 3. 必须保持的关系语义
@@ -191,6 +348,11 @@ erDiagram
 - CustomerPrice 可属于 Customer 或客户等级；历史订单只使用 SalesOrderItem 价格快照。
 - Inquiry 允许匿名，所以 customer_id 可空；正式 SalesOrder 必须有 Customer。
 - Customer 与门户 User 分离，客户企业资料和内部员工身份不混为一体。
+- RefreshSession 对 User/Customer 使用二选一强外键，令牌仅保存哈希；IdempotencyKey 与 OutboxEvent 的主体/聚合根为受控逻辑引用，不使用多态物理外键。
+- InventoryBalance 按 lot+仓库唯一，是可由 InventoryMovement 全量重算的缓存，不是独立库存事实源。
+- 原料追溯链为 `InventoryLot → ImportBatch → OriginRecord`，单证经 `ImportDocument → Document` 获取；成品先经 ProductionOutput/ProductionInput 回查全部原料 lot。
+- ProductSpecification 以产品+版本保存配料和检测项；已发布版本不可改，SpecTestItem 必须保存数值、单位、方法、计量基准四要素。
+- ProductionInput/ProductionOutput 支持多投料、多产出及主副产品；QualityResult 是逐项结果，QualityRecord.document_id 指向的 Document 是检测报告文件。
 
 ## 4. 图中无法完整表达的约束
 
@@ -200,3 +362,5 @@ erDiagram
 - Shipment 冗余 customer_id 必须与订单客户一致，用于稳定执行行级隔离。
 - `source_type + source_id` 是通用来源定位；核心主从、批次、质量、发货关系使用强外键。
 - 软删除、append-only 和完整字段定义以 `DATABASE_DESIGN.md` 为准。
+- 刷新令牌轮换、幂等首个请求抢占、Outbox 重试/死信、库存余额行锁与生产投入产出平衡由事务和任务共同保证。
+- OriginRecord 的原产国、产区、加工工厂以及 ImportBatch 的进口国为不同字段；不得因图中简化而合并。

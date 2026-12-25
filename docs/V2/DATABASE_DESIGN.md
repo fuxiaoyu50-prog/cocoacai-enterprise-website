@@ -7,7 +7,8 @@
 - 金额使用 `numeric(18,2)`，数量与重量使用 `numeric(18,3)`，时间使用 `timestamptz`，纯业务日期使用 `date`。
 - 所有主表统一含 `created_at timestamptz NOT NULL DEFAULT now()`、`updated_at timestamptz NOT NULL DEFAULT now()`、`deleted_at timestamptz`。
 - `deleted_at IS NULL` 表示有效记录；主数据、订单和单据采用软删除，禁止物理删除已发生业务。
-- 关联表也保留上述时间字段，以复合键保证关系唯一；流水表的例外见第 7 节。
+- 关联表也保留上述时间字段，以复合键保证关系唯一；流水表和技术表的例外见第 6、8 节。
+- T1 建表规模统一为：**20 个业务实体 + 14 个新增实体 = 34 张表**，另有 `user_roles`、`role_permissions` 两张关联表，合计 36 张物理表。
 - 业务编码、用户名等唯一约束优先采用 `WHERE deleted_at IS NULL` 的部分唯一索引。
 - 状态字段使用 `text` + `CHECK` 或受控域实现下列枚举，状态迁移必须由服务端校验。
 - 所有表按查询需要建立外键索引和 `(deleted_at)` 部分索引；下文只列关键约束与专用索引。
@@ -19,6 +20,7 @@
 - 主要字段：`username varchar(64)`、`password_hash text`、`display_name varchar(100)`、`email varchar(320)`、`status text`、`is_super boolean`、`token_version integer`。
 - 约束：`id` 主键；`lower(username)` 有效记录唯一；邮箱可空并建有效记录唯一索引。
 - 状态：`ACTIVE / DISABLED / LOCKED`；密码哈希绝不进入普通查询 DTO。
+- **超管唯一事实源**为 `roles.code='SUPER_ADMIN'` 与 `user_roles` 的有效授予关系；`users.is_super` 仅作为 V1 迁移来源，迁移完成后废弃，不参与 V2 运行时鉴权。
 - 索引：`users_status_idx(status)`、`users_email_idx(lower(email))`。
 
 ### Role
@@ -119,10 +121,10 @@
 
 ### InventoryLot
 
-- 主要字段：`sku_id uuid`、`lot_no varchar(100)`、`parent_lot_id uuid`、`lot_type text`、`supplier_id uuid`、`production_batch_id uuid`、`container_no varchar(100)`、`manufactured_on date`、`expires_on date`、`quality_status text`。
-- 外键：`sku_id → SKU`、`parent_lot_id → InventoryLot` 自引用、供应商和生产批次外键可空。
+- 主要字段：`sku_id uuid`、`lot_no varchar(100)`、`parent_lot_id uuid`、`import_batch_id uuid`、`lot_type text`、`supplier_id uuid`、`production_batch_id uuid`、`container_no varchar(100)`、`manufactured_on date`、`expires_on date`、`quality_status text`。
+- 外键：`sku_id → SKU`、`parent_lot_id → InventoryLot` 自引用、`import_batch_id → ImportBatch` 可空，供应商和生产批次外键可空。
 - 唯一性：`(sku_id, lot_no, container_no)` 有效记录唯一；必要时增加供应商维度，禁止只靠产品名合并。
-- 索引：`(lot_no)`、`(parent_lot_id)`、`(sku_id, quality_status)`。
+- 索引：`(lot_no)`、`(parent_lot_id)`、`(import_batch_id)`、`(sku_id, quality_status)`。
 - `lot_type = RAW_MATERIAL / FINISHED_GOOD / PACKAGING`；`quality_status = PENDING / RELEASED / QUARANTINED / BLOCKED`。
 - **SKU 不是批次**：SKU 定义可重复销售的规格；InventoryLot 定义某次收货/生产的实物批及谱系。
 - **原料与成品批次分开**：二者均以 `lot_type` 区分，通过生产消耗/产出流水和 `parent_lot_id` 建立谱系，不共用同一批记录。
@@ -143,15 +145,17 @@
 - 主要字段：`batch_no varchar(50)`、`output_sku_id uuid`、`processor_name varchar(200)`、`process text`、`planned_qty numeric(18,3)`、`actual_qty numeric(18,3)`、`unit varchar(20)`、`warehouse_code varchar(50)`、`status text`、`completed_at timestamptz`。
 - 外键：`output_sku_id → SKU`；产出批次由 `InventoryLot.production_batch_id` 指向本表，`batch_no` 唯一。
 - 状态：`PLANNED / IN_PROGRESS / COMPLETED / CANCELLED`。
-- 索引：`(output_sku_id, status)`、`completed_at`；投料由 InventoryMovement 关联本批次。
-- 原料消耗与成品产出必须同事务写入，并以各自 lot 建立谱系。
+- 索引：`(output_sku_id, status)`、`completed_at`；结构化投料与产出分别由 ProductionInput、ProductionOutput 关联本批次。
+- `output_sku_id/actual_qty` 保留为主产品计划与汇总口径，多产出的明细事实以 ProductionOutput 为准。
+- 原料消耗、成品产出、库存流水和余额更新必须同事务写入，并以各自 lot 建立谱系。
 
 ### QualityRecord
 
 - 主要字段：`report_no varchar(60)`、`lot_id uuid`、`production_batch_id uuid`、`document_id uuid`、`inspection_type varchar(50)`、`result text`、`inspected_at timestamptz`、`inspector_id uuid`、`remark text`。
 - 外键：批次、生产批、Document、检验人 User；`report_no` 唯一。
 - 状态：`PENDING / PASSED / FAILED / WAIVED`；索引 `(lot_id, inspected_at)`、`result`。
-- 检测报告通过 `document_id` 强关联；放行结果驱动 InventoryLot 的质量状态，但需授权和审计。
+- 检测报告文件通过 `document_id` 强关联；逐项检测数值由 QualityResult 保存，二者不得混为同一字段。
+- 放行结果驱动 InventoryLot 的质量状态，但需授权和审计。
 
 ### Document
 
@@ -174,16 +178,127 @@
 - 外键：操作人和客户可空；索引 `(entity_type, entity_id, created_at)`、`(actor_user_id, created_at)`、`request_id`。
 - 审计不记录密码、完整令牌、验证码或水单内容，只记录必要元数据和差异。
 
-## 6. 事务、状态与隔离规则
+## 6. T0.8 新增实体设计
+
+以下 14 张表均以 `id uuid DEFAULT gen_random_uuid()` 为主键，并遵循第 1 节通用时间字段约定；本节数值只用于状态、重试和保留策略，不预置任何真实产品规格、检测指标或产地资料。
+
+### 6.1 技术基础
+
+#### RefreshSession（refresh_sessions）
+
+- **字段/主外键**：`subject_type text`、`user_id uuid`、`customer_id uuid`、`refresh_token_hash char(64)`、`expires_at timestamptz`、`replaced_by uuid`、`revoked_at timestamptz`、`device_info jsonb`、`ip inet`；`user_id → User`、`customer_id → Customer`、`replaced_by → refresh_sessions.id` 自引用外键。
+- **约束/索引**：`subject_type ∈ {USER, CUSTOMER}`，CHECK 保证 User/Customer 主体恰有一个且与类型一致；`refresh_token_hash` 全局唯一，另建 `(user_id, expires_at)`、`(customer_id, expires_at)`、`(expires_at)` 清理索引。只保存刷新令牌哈希，绝不保存明文。
+- **保留策略**：过期行自 `expires_at` 起保留 30 天供安全审计，再由定时任务分批物理清理；未过期但已撤销的行不得提前清理。
+- **并发规则**：刷新时对原会话加行锁，校验撤销/过期状态后在同一事务创建新会话并写入 `replaced_by/revoked_at`；并发重放只能有一个成功，其余按已轮换或已撤销处理。
+
+#### IdempotencyKey（idempotency_keys）
+
+- **字段/主外键**：`subject_type text`、`subject_id uuid`、`route text`、`request_digest char(64)`、`response_status integer`、`response_snapshot jsonb`、`status text`、`expires_at timestamptz`；`subject_id` 是 User/Customer 的逻辑主体引用，由 `subject_type` 判别，不建立多态物理外键。
+- **唯一/索引**：`(subject_type, subject_id, route, request_digest)` 唯一，即“主体 + 路由 + 请求摘要”三元唯一；建 `(status, expires_at)` 清理索引。状态为 `PROCESSING / SUCCEEDED / FAILED`，响应快照不得包含密码或完整令牌。
+- **保留策略**：按路由风险设置 24—72 小时有效期，终态记录到期后分批物理清理；超时仍为 `PROCESSING` 的记录先进入恢复流程，不直接删除。
+- **并发规则**：以唯一键原子插入抢占执行权；首个请求完成后，后续同键请求返回首个响应快照，首个仍在处理时返回 `409` 和可重试提示，禁止并行重复执行。
+
+#### OutboxEvent（outbox_events）
+
+- **字段/主外键**：`aggregate_type varchar(50)`、`aggregate_id uuid`、`event_type varchar(100)`、`payload jsonb`、`status text`、`retry_count integer DEFAULT 0`、`max_retries integer DEFAULT 8`、`next_retry_at timestamptz`、`sent_at timestamptz`、`dead_letter_reason text`；聚合根为逻辑引用，不使用多态物理外键。
+- **唯一/索引**：仅 `id` 唯一，消费者以事件 ID 去重；状态为 `PENDING / SENT / FAILED / DEAD_LETTER`，CHECK `0 <= retry_count <= max_retries`，建 `(status, next_retry_at, created_at)` 投递扫描索引。
+- **保留策略**：`SENT` 事件保留 30 天后分批物理清理；死信及失败上下文保留至人工处理完成，禁止随例行清理删除。
+- **并发规则**：事件与业务变更在同一数据库事务写入；后台投递使用 `FOR UPDATE SKIP LOCKED` 抢占，失败按指数退避更新 `next_retry_at`，达到 `max_retries` 转死信并记录原因，由人工修复后重投。
+
+#### InventoryBalance（inventory_balances）
+
+- **字段/主外键**：`lot_id uuid`、`warehouse_code varchar(50)`、`quantity numeric(18,3)`、`weight_kg numeric(18,3)`、`version integer DEFAULT 0`、`last_movement_id uuid`；`lot_id → InventoryLot`、`last_movement_id → InventoryMovement`。
+- **唯一/索引**：`(lot_id, warehouse_code)` 唯一；建 `(warehouse_code, updated_at)` 对账索引。现存数量/重量仅为查询缓存，事实源仍是 InventoryMovement。
+- **保留策略**：有流水引用的余额行不得物理删除，零余额也保留用于并发占位与对账；可从全量流水重建，不允许以余额缓存反写历史流水。
+- **并发规则**：库存流水与余额在同一事务更新，使用余额行锁或 `version` 乐观锁复查可用量；定期对账任务按 lot+仓库全量重算并输出差异，差异修复必须可审计。
+
+### 6.2 产业供应链
+
+#### OriginRecord（origin_records）
+
+- **字段/主外键**：`origin_country varchar(100)`、`origin_region varchar(150)`、`raw_material_supplier_id uuid`、`processing_factory varchar(200)`、`supplier_lot_no varchar(100)`、`remark text`、`version integer DEFAULT 0`；`raw_material_supplier_id → Supplier`。
+- **唯一/索引**：有效记录上 `(raw_material_supplier_id, supplier_lot_no, processing_factory)` 唯一；建 `(origin_country, origin_region)`、`(raw_material_supplier_id)` 索引。原产国、产区、加工工厂是独立字段，禁止合并为一段地址文本。
+- **保留策略**：原产地记录及历史版本永久保留；已被进口批次引用后只允许软删除未使用副本，不得物理删除或级联清除谱系。
+- **并发规则**：主数据修订使用 `version` 乐观锁；已被进口批次引用的关键字段更正须锁行并写审计，不得覆盖已签发单证所对应的历史事实。
+
+#### ImportBatch（import_batches）
+
+- **字段/主外键**：`import_batch_no varchar(60)`、`origin_record_id uuid`、`import_port varchar(150)`、`customs_declaration_no varchar(100)`、`import_date date`、`import_country varchar(100)`、`quantity numeric(18,3)`、`unit varchar(20)`、`weight_kg numeric(18,3)`、`version integer DEFAULT 0`；`origin_record_id → OriginRecord`。
+- **唯一/索引**：`import_batch_no` 有效记录唯一；建 `(origin_record_id)`、`(customs_declaration_no)`、`(import_date)` 索引；数量、重量必须大于零。进口国与 `OriginRecord.origin_country` 分开保存，不得相互推导覆盖。
+- **保留策略**：进口批次、数量重量和报关定位信息永久保留，有库存批次引用时禁止物理删除。
+- **并发规则**：通过 `import_batch_no` 唯一约束防止重复建档，修订使用 `version` 乐观锁；与 OriginRecord、ImportDocument 的绑定及库存批次回绑须同事务校验。
+
+#### ImportDocument（import_documents）
+
+- **字段/主外键**：`import_batch_id uuid`、`document_type text`、`document_id uuid`、`issuing_authority varchar(200)`、`issued_on date`、`valid_until date`；`import_batch_id → ImportBatch`、`document_id → Document`。
+- **唯一/索引**：`(import_batch_id, document_type, document_id)` 唯一；建 `(document_id)`、`(import_batch_id, valid_until)` 索引。`document_type = ORIGIN_CERTIFICATE / HEALTH_CERTIFICATE / CUSTOMS_DECLARATION / TEST_REPORT / OTHER`，有效期不得早于签发日期。
+- **保留策略**：进口单证关联与 Document 元数据随谱系永久保留；对象存储文件替换只能新增版本/文件并保留旧关联，不得覆盖历史文件。
+- **并发规则**：关联创建依赖唯一约束幂等去重；有效期和签发信息修订锁定关联行并写审计，文件上传完成前不得提交可见的单证关联。
+
+#### SupplierQualification（supplier_qualifications）
+
+- **字段/主外键**：`supplier_id uuid`、`qualification_type varchar(60)`、`document_id uuid`、`valid_from date`、`valid_until date`、`review_status text`、`reviewed_by uuid`、`reviewed_at timestamptz`；`supplier_id → Supplier`、`document_id → Document`、`reviewed_by → User` 可空。
+- **唯一/索引**：`(supplier_id, qualification_type, document_id)` 唯一；建 `(supplier_id, review_status, valid_until)`、`(valid_until)` 索引。状态为 `PENDING / APPROVED / REJECTED / EXPIRED`。
+- **保留策略**：资质审核与过期历史永久保留，过期只转状态不删除；被引用的 Document 不得物理移除。
+- **并发规则**：审核采用条件更新或行锁，保证仅一个审核请求完成状态迁移；到期任务与人工审核同时执行时锁定同一资质行，避免过期任务覆盖新审核结果。
+
+### 6.3 产品技术规格
+
+#### ProductSpecification（product_specifications）
+
+- **字段/主外键**：`product_id uuid`、`version_no integer`、`review_status text`、`storage_conditions text`、`shelf_life_value numeric(10,2)`、`shelf_life_unit varchar(20)`、`process_description text`、`public_info jsonb`、`published_by uuid`、`published_at timestamptz`；`product_id → Product`、`published_by → User` 可空。
+- **唯一/索引**：`(product_id, version_no)` 唯一；对每个产品仅允许一个 `PUBLISHED` 版本的部分唯一索引，并建 `(product_id, review_status)` 索引。状态为 `DRAFT / PENDING_REVIEW / PUBLISHED / OBSOLETE`。
+- **保留策略**：所有规格版本永久保留，`OBSOLETE` 仅表示作废/被替代，不得删除已发布版本及其配料、检测项。
+- **并发规则**：发布时锁定产品并校验版本，旧发布版本转 `OBSOLETE` 与新版本发布在同一事务完成；`PUBLISHED` 版本由触发器或服务层禁止 UPDATE，任何变更只能新建版本。
+
+#### SpecIngredient（spec_ingredients）
+
+- **字段/主外键**：`specification_id uuid`、`ingredient_name varchar(200)`、`content_ratio numeric(9,6)`、`source_description text`、`sort_order integer`；`specification_id → ProductSpecification`。
+- **唯一/索引**：`(specification_id, ingredient_name)` 唯一；建 `(specification_id, sort_order)` 索引。`content_ratio` 统一以 0—1 的小数比例保存并 CHECK 范围，不在显示层混用百分数存储。
+- **保留策略**：随所属规格版本永久保留；已发布版本的配料行禁止更新、删除。
+- **并发规则**：仅草稿版本可编辑；保存时锁定所属规格版本并复核其状态，防止发布与配料编辑并发造成不完整快照。
+
+#### SpecTestItem（spec_test_items）
+
+- **字段/主外键**：`specification_id uuid`、`test_item varchar(200)`、`target_value numeric(18,6)`、`lower_limit numeric(18,6)`、`upper_limit numeric(18,6)`、`unit varchar(30)`、`test_method text`、`measurement_basis varchar(50)`、`is_public boolean DEFAULT false`；`specification_id → ProductSpecification`。
+- **唯一/索引**：`(specification_id, test_item)` 唯一；建 `(specification_id, is_public, test_item)` 索引；目标值或上下限至少一项存在，下限不得大于上限。
+- **四要素约束**：任何含量指标必须同时具有数值（目标值或限值）、`unit`、`test_method`、`measurement_basis`；用 CHECK 禁止任一要素为空，计量基准可表达干基/湿基等，但本文不预置具体指标。
+- **保留策略/并发规则**：随规格版本永久保留；仅草稿可编辑，保存与发布共用规格版本行锁，已发布行不可变，变更只能复制到新版本。
+
+### 6.4 生产与质量
+
+#### ProductionInput（production_inputs）
+
+- **字段/主外键**：`production_batch_id uuid`、`inventory_lot_id uuid`、`quantity numeric(18,3)`、`unit varchar(20)`、`weight_kg numeric(18,3)`；分别外键 ProductionBatch、原料 InventoryLot。
+- **唯一/索引**：`(production_batch_id, inventory_lot_id)` 唯一；建反向 `(inventory_lot_id, production_batch_id)` 追溯索引，数量和重量大于零，服务层校验被投料 lot 为原料类型。
+- **保留策略**：生产投料谱系永久保留；已完成批次的投料行禁止修改或删除，更正须通过受控冲销与新记录完成。
+- **并发规则**：投料确认、消耗流水和余额扣减在同一事务完成并锁定生产批次及余额行；唯一约束防止同批同原料重复汇总，完成状态后禁止再投料。
+
+#### ProductionOutput（production_outputs）
+
+- **字段/主外键**：`production_batch_id uuid`、`sku_id uuid`、`inventory_lot_id uuid`、`quantity numeric(18,3)`、`unit varchar(20)`、`weight_kg numeric(18,3)`、`loss_quantity numeric(18,3)`、`loss_weight_kg numeric(18,3)`、`output_type text`；分别外键 ProductionBatch、SKU、成品 InventoryLot。
+- **唯一/索引**：`inventory_lot_id` 唯一，保证一个成品 lot 只归属一条产出记录；建 `(production_batch_id, output_type)`、`(sku_id)` 索引。`output_type = MAIN / BYPRODUCT`，产出数量/重量大于零，损耗不得为负。
+- **保留策略**：多投料、多产出及主副产品谱系永久保留；已完成批次不得覆盖产出或损耗，拆分合并通过新 lot、新流水和谱系关系表达。
+- **并发规则**：生产完成时锁定生产批次，同事务写产出、库存流水和余额，并按统一计量基准执行“投入 = 产出 + 损耗”平衡校验；不满足经批准的容差规则则禁止完成。任一成品 lot 可经 ProductionInput 回查全部原料 lot。
+
+#### QualityResult（quality_results）
+
+- **字段/主外键**：`quality_record_id uuid`、`test_item varchar(200)`、`result_value numeric(18,6)`、`unit varchar(30)`、`test_method text`、`measurement_basis varchar(50)`、`testing_organization varchar(200)`、`sample_info jsonb`、`specification_id uuid`、`spec_test_item_id uuid`、`applied_limit jsonb`、`determination_rule text`、`item_result text`、`inspector_id uuid`、`reviewer_id uuid`；外键分别指向 QualityRecord、ProductSpecification、SpecTestItem 可空、检验人 User、审核人 User 可空。
+- **唯一/索引**：`id` 唯一，允许同一质量记录按抽样保存同项目多行；建 `(quality_record_id, test_item)`、`(specification_id, test_item, created_at)`、`(inspector_id)` 历史对比索引。`item_result = PASSED / FAILED / INDETERMINATE`。
+- **约束**：结果数值、单位、检测方法和计量基准必填；`applied_limit` 保存检测时适用限值快照，`determination_rule` 保存判定规则，规格版本及检测项必须与当时适用版本一致。
+- **保留策略**：同一批次可有多项结果及多次质量记录，全部永久保留用于历史对比；审核后结果不可改，复检或更正新建 QualityRecord/QualityResult。
+- **并发规则**：结果录入和审核锁定所属 QualityRecord，审核后同时冻结结果行；检测报告文件仍由 `QualityRecord.document_id → Document` 表达，不把报告文件当作逐项结果，也不把结果 JSON 塞进 Document。
+
+## 7. 事务、状态与隔离规则
 
 1. **订单主从事务**：SalesOrder、全部 SalesOrderItem、金额校验、初始 AuditLog 在同一事务；任一行失败整体回滚。
-2. **发货事务**：锁定订单与批次，写 Shipment 和 InventoryMovement，再按实际数量更新订单履约汇总。
+2. **发货事务**：锁定订单与批次，写 Shipment 和 InventoryMovement，并在同事务更新 InventoryBalance，再按实际数量更新订单履约汇总。
 3. **支付独立**：上传水单仅改 `payment_status=PROOF_SUBMITTED`；财务确认后才为 PAID，不直接改履约状态。
-4. **幂等**：下单、支付确认、发货、库存流水均要求幂等键；冲突返回原结果或明确 409。
+4. **幂等与事件**：下单、支付确认、发货、库存流水均要求 IdempotencyKey；业务写入与 OutboxEvent 同事务提交，冲突返回首个结果或明确 409。
 5. **客户隔离**：Customer 根实体及客户域表均带 `customer_id`；查询条件由认证上下文注入，并辅以 PostgreSQL RLS。
 6. **软删除**：有业务引用的记录禁止删除；软删除不抹除审计、金额、数量或批次谱系。
 
-## 7. 库存流水的 append-only 约束
+## 8. 库存流水的 append-only 约束
 
 - InventoryMovement 禁止 UPDATE 和 DELETE，用触发器或仅授予 INSERT/SELECT 的数据库角色强制执行。
 - 为统一审计工具可保留 `updated_at/deleted_at` 列，但二者由约束/触发器保证不可修改且 `deleted_at` 永远为空。
@@ -192,10 +307,11 @@
 - 扣减时锁定相关 InventoryLot/仓库余额行并复查可用量，避免并发超扣。
 - AuditLog 同样只允许追加；其更正通过追加说明完成，不修改原日志。
 
-## 8. 关键查询与一致性验收
+## 9. 关键查询与一致性验收
 
 - 库存明细查询按仓库、SKU、lot 过滤并分页，不扫描无关客户或订单数据。
 - 订单列表按 `customer_id + created_at` 索引；价格按 SKU、客户/等级、数量和有效期精确匹配。
-- 检测报告可从成品批反查原料批；任一产出 lot 可通过 `parent_lot_id` 和流水追溯投料。
+- 检测报告可从成品批反查原料批；任一产出 lot 可通过 ProductionOutput、ProductionInput 和流水追溯全部投料。
+- 原料追溯链固定为 `InventoryLot → ImportBatch → OriginRecord`，并由 `ImportBatch → ImportDocument → Document` 取得原产地及进口单证；成品先经生产投料谱系定位原料 lot。
 - 金额校验为“明细小计之和=订单总额”，使用 numeric，禁止浮点金额。
 - 迁移后分别核对记录数、有效状态、订单金额、批次重量和孤儿关联，再允许切换读写。
