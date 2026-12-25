@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>氧芙森林 · 工作台</title>
+<link rel="stylesheet" href="/app/app.css" />
+</head>
+<body>
+<div id="login-view" class="login-wrap">
+  <div class="login-card">
+    <h1>氧芙森林 · 工作台</h1>
+    <p class="sub">请登录后使用</p>
+    <form id="login-form">
+      <label>用户名<input id="login-user" type="text" autocomplete="username" required /></label>
+      <label>密码<input id="login-pass" type="password" autocomplete="current-password" required /></label>
+      <button type="submit">登录</button>
+      <div id="login-err" class="err"></div>
+    </form>
+    <div class="reg-switch">
+      <button type="button" id="btn-go-register" class="linkbtn-lg">注册账号</button>
+      <span class="sep">|</span>
+      <button type="button" id="btn-go-forgot" class="linkbtn-lg">找回账号或密码</button>
+    </div>
+  </div>
+</div>
+
+<div id="register-view" class="login-wrap hidden">
+  <div class="login-card">
+    <h1>氧芙森林 · 工作台</h1>
+    <p class="sub">提交注册申请，管理员审批通过后即可登录</p>
+    <div id="public-reg-host"></div>
+    <div class="reg-switch"><button type="button" id="btn-back-login2" class="linkbtn-lg">返回登录</button></div>
+  </div>
+</div>
+
+<div id="forgot-view" class="login-wrap hidden">
+  <div class="login-card">
+    <h1>氧芙森林 · 工作台</h1>
+    <p class="sub">输入用户名或注册邮箱，验证码邮件中会显示您的登录账号，可同时重置密码</p>
+    <form id="forgot-form">
+      <label>用户名或邮箱<input id="forgot-account" type="text" required placeholder="忘记用户名可填注册邮箱" /></label>
+      <div class="code-row">
+        <label>邮箱验证码<input id="forgot-code" type="text" placeholder="6 位数字" /></label>
+        <button type="button" id="btn-send-code" class="btn-ghost">发送验证码</button>
+      </div>
+      <div id="forgot-hint" class="muted"></div>
+      <label>新密码（至少 6 位）<input id="forgot-new" type="password" required /></label>
+      <button type="submit">重置密码</button>
+      <div id="forgot-err" class="err"></div>
+    </form>
+    <div class="reg-switch"><button type="button" id="btn-back-login" class="linkbtn-lg">返回登录</button></div>
+  </div>
+</div>
+
+<div id="app-view" class="hidden">
+  <header class="topbar">
+    <div class="brand">氧芙森林 · 工作台</div>
+    <div class="user-info">
+      <span id="whoami"></span>
+      <a href="/" class="linkbtn home-link">返回主页</a>
+      <button id="btn-pwd" class="linkbtn">修改密码</button>
+      <button id="btn-logout" class="linkbtn">退出</button>
+    </div>
+  </header>
+  <div class="layout">
+    <nav class="sidebar" id="sidebar"></nav>
+    <main class="content" id="content"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-title" id="modal-title">修改密码</div>
+    <form id="pwd-form">
+      <label>账号<input id="pwd-username" type="text" /></label>
+      <label>原密码<input id="pwd-old" type="password" placeholder="管理员改他人可留空" /></label>
+      <label>新密码（至少 6 位）<input id="pwd-new" type="password" required /></label>
+      <div id="pwd-err" class="err"></div>
+      <div class="modal-actions">
+        <button type="button" id="pwd-cancel" class="btn-ghost">取消</button>
+        <button type="submit">确认修改</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/app/app.js"></script>
+</body>
+</html>

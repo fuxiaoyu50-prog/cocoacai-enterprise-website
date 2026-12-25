@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="theme-color" content="#0A1F17" />
+  <title>氧芙森林 · 索样申请</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="order.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="hero-media">
+        <picture>
+          <source media="(max-width: 720px)" srcset="/assets/hero-plantation-sm.jpg">
+          <img src="/assets/hero-plantation.jpg" alt="Amazon açaí plantation" />
+        </picture>
+      </div>
+      <div class="hero-scrim"></div>
+
+      <div class="hero-top">
+        <a class="brand" href="/">
+          <span class="brand-mark">COCOACAI</span>
+          <strong>氧芙森林</strong>
+        </a>
+        <a href="/" class="back-home">返回主页</a>
+      </div>
+
+      <div class="hero-inner">
+        <p class="eyebrow">SAMPLE REQUEST</p>
+        <h1>索取样品<span>先试用，再合作</span></h1>
+        <p class="hero-lede">从巴西帕拉州产地到您的工厂。告诉我们需要的品类与用量，销售经理将协助确认样品、规格与运输方式。</p>
+      </div>
+
+      <div class="hero-facts">
+        <div class="fact"><b>免费</b><span>首次样品</span></div>
+        <div class="fact"><b>-18℃</b><span>冷链仓储</span></div>
+        <div class="fact"><b>到付</b><span>运费灵活</span></div>
+      </div>
+    </header>
+
+    <div class="notice">
+      <h2>SAMPLE NOTES</h2>
+      <p>1、索样、咨询请优先联系销售经理，销售经理会与您配合完成下单索样流程。</p>
+      <p>2、首次索样，样品免费，根据产品不同灵活设置运输方式，运费到付。</p>
+    </div>
+
+    <div class="section-head">
+      <span class="kicker">APPLICATION</span>
+      <h2>申请信息</h2>
+    </div>
+
+    <div id="profile-tip" class="profile-tip hidden">
+      <span>已自动填充上次填写的信息</span>
+      <button type="button" id="profile-clear">清空重填</button>
+    </div>
+
+    <form id="order-form" novalidate>
+      <div class="field">
+        <label>服务销售经理姓名</label>
+        <input id="sales-manager" type="text" placeholder="请输入为您服务的销售经理姓名" />
+      </div>
+
+      <div class="field">
+        <label>需求概述 <em>*</em></label>
+        <textarea id="sample-note" rows="3" placeholder="请说明需要的样品、规格或数量"></textarea>
+      </div>
+
+      <div class="field">
+        <label>用途 <em>*</em></label>
+        <input id="purpose" type="text" placeholder="如：测试 / 生产 / 打样" />
+      </div>
+
+      <div class="field">
+        <label>品牌 / 公司名称 <em>*</em></label>
+        <input id="company" type="text" placeholder="请输入品牌或公司名称" />
+      </div>
+
+      <div class="field">
+        <label>收货人姓名 <em>*</em></label>
+        <input id="receiver" type="text" placeholder="请输入收货人姓名" />
+      </div>
+
+      <div class="field">
+        <label>联系电话 <em>*</em></label>
+        <input id="phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" />
+      </div>
+
+      <div class="field">
+        <label>收货地址 <em>*</em></label>
+        <textarea id="address" rows="2" placeholder="省 / 市 / 区 及详细地址"></textarea>
+      </div>
+
+      <div class="field">
+        <label>验证码 <em>*</em></label>
+        <div class="captcha-row">
+          <input id="cap-code" type="text" inputmode="numeric" maxlength="4" placeholder="4 位数字" />
+          <div id="cap-img" class="cap-img">加载中</div>
+        </div>
+      </div>
+
+      <div class="save-row">
+        <button type="button" id="profile-save">保存我的信息</button>
+        <button type="button" id="profile-reset">清空</button>
+      </div>
+
+      <p class="form-hint">提交后，销售经理将在 1 个工作日内与您确认样品与运费。</p>
+      <p id="err" class="err"></p>
+      <button type="submit" id="submit-btn" class="submit">提交申请</button>
+    </form>
+
+    <section id="done" class="done hidden">
+      <div class="check">✓</div>
+      <h2>提交成功</h2>
+      <p>我们已收到您的申请，工作人员会尽快与您联系。</p>
+      <p class="order-no">订单号：<strong id="done-no"></strong></p>
+      <button type="button" id="again" class="ghost">再提交一单</button>
+      <a href="order-status.html" class="link-more">查询发货进度 →</a>
+    </section>
+
+    <footer class="foot">氧芙森林 COCOACAI · 亚马逊超级食物供应链</footer>
+  </div>
+  <script src="order.js"></script>
+</body>
+</html>

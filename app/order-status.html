@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>氧芙森林 · 订单查询</title>
+  <link rel="stylesheet" href="order.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <h1>订单查询</h1>
+      <p>输入订单号与下单手机号即可查看进度</p>
+    </header>
+
+    <main>
+      <form id="query-form" novalidate>
+        <div class="field">
+          <label>订单号 <em>*</em></label>
+          <input id="order-no" type="text" placeholder="如 KH20261213175023450" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label>下单手机号 <em>*</em></label>
+          <input id="phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" />
+        </div>
+        <p id="err" class="err"></p>
+        <button type="submit" id="query-btn" class="submit">查询</button>
+      </form>
+
+      <section id="result" class="result hidden"></section>
+    </main>
+
+    <footer class="foot">
+      <a href="order.html">再次索样</a>
+    </footer>
+  </div>
+  <script src="order-status.js"></script>
+</body>
+</html>

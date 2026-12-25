@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>氧芙森林 · 云资源采购清单 v1.0</title>
+<style>
+  :root{--forest-900:#0A1F17;--forest-700:#14382A;--gold:#B08D57;--sand:#F7F5F0;--line:#E1DACC;--ink:#16211C;--muted:#6E7A73;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--sand);color:var(--ink);font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.8;}
+  .doc{max-width:960px;margin:0 auto;padding:40px 28px 64px;background:#fff;}
+  .brand{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid var(--forest-700);padding-bottom:14px;}
+  .brand b{font-size:18px;letter-spacing:.14em;color:var(--forest-700);}
+  .brand span{font-size:11px;letter-spacing:.2em;color:var(--gold);}
+  h1{font-size:26px;margin:26px 0 6px;letter-spacing:.04em;}
+  .sub{color:var(--muted);font-size:12.5px;margin-bottom:8px;}
+  h2{font-size:17px;margin:34px 0 10px;padding-left:10px;border-left:3px solid var(--gold);letter-spacing:.04em;}
+  h3{font-size:14.5px;margin:20px 0 6px;color:var(--forest-700);}
+  table{width:100%;border-collapse:collapse;margin:12px 0 6px;font-size:12.8px;}
+  th{background:var(--sand);text-align:left;font-weight:600;letter-spacing:.04em;}
+  th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;}
+  td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .total td{background:#FBF8F1;font-weight:600;}
+  .note{font-size:12px;color:var(--muted);}
+  ul{margin:6px 0 6px 18px;padding:0;}
+  li{margin:3px 0;}
+  .box{border:1px solid var(--line);border-left:3px solid var(--gold);background:#FFFDF8;padding:12px 16px;margin:12px 0;font-size:13px;}
+  .tag{display:inline-block;font-size:11px;padding:1px 8px;border:1px solid var(--gold);color:#8A6A38;letter-spacing:.08em;margin-right:6px;}
+  .foot{margin-top:40px;padding-top:12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;}
+  @media print{body{background:#fff}.doc{padding:0;max-width:none}h2{page-break-after:avoid}table{page-break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="doc">
+  <div class="brand"><b>氧芙森林 COCOACAI</b><span>CLOUD PROCUREMENT · v1.0</span></div>
+  <h1>云资源采购清单</h1>
+  <div class="sub">适用对象：官网 + 工作台 + 氧芙商城 + 未来小程序/App 的独立后台　|　编制日期：2026-12-26　|　价格为市场参考区间，以厂商活动页与合同为准</div>
+
+  <div class="box"><b>核心建议：</b>在<strong>同一家云厂商、同一地域、同一 VPC</strong> 内购买 ECS + RDS MySQL + OSS；先按「方案 A」起步，业务量上来后<strong>在线升配</strong>到「方案 B」，不必重买、不必迁移。推荐阿里云（备案、短信、OSS、支付资质材料可一家办齐），腾讯云/华为云同档亦可。</div>
+
+  <h2>一、方案 A：起步验证（先买这一套）</h2>
+  <table>
+    <thead><tr><th style="width:16%">项目</th><th style="width:26%">推荐配置</th><th style="width:20%">用途</th><th style="width:9%">数量</th><th style="width:13%">计费方式</th><th style="width:16%">参考年价</th></tr></thead>
+    <tbody>
+      <tr><td>云服务器 ECS</td><td>2C4G · 40G ESSD · 5M 带宽 · Ubuntu 22.04</td><td>Node 后端 + Nginx + PM2</td><td>1</td><td>包年包月</td><td class="num">¥600–1,500</td></tr>
+      <tr><td>云数据库 RDS MySQL</td><td>MySQL 8.0 · 基础版 1C2G · 20G ESSD</td><td>商城交易数据 / 后续全量业务</td><td>1</td><td>包年包月</td><td class="num">¥1,000–2,000</td></tr>
+      <tr><td>对象存储 OSS</td><td>标准存储 · 按量</td><td>产品图、付款水单、协议附件</td><td>1</td><td>按量</td><td class="num">¥100–300</td></tr>
+      <tr><td>CDN（可选）</td><td>按流量计费</td><td>图片与静态资源加速</td><td>1</td><td>按量</td><td class="num">¥100–400</td></tr>
+      <tr><td>SSL 证书</td><td>免费 DV 证书（自动续签）</td><td>全站 HTTPS</td><td>1</td><td>免费</td><td class="num">¥0</td></tr>
+      <tr><td>云监控 + 快照</td><td>基础监控 + 每日自动快照（保留 7 天）</td><td>告警与整机回滚</td><td>1</td><td>基础免费/快照按量</td><td class="num">¥100–300</td></tr>
+      <tr class="total"><td colspan="5">方案 A 年度合计（参考）</td><td class="num">约 ¥1,900–4,500</td></tr>
+    </tbody>
+  </table>
+  <p class="note">若预算紧，可先把 MySQL 装在 ECS 上（省 RDS 费用），但正式对外接单前仍建议迁到 RDS：自动备份、主从、补丁与故障切换都省心。</p>
+
+  <h2>二、方案 B：正式生产（商城稳定出单后的目标配置）</h2>
+  <table>
+    <thead><tr><th style="width:16%">项目</th><th style="width:26%">推荐配置</th><th style="width:20%">用途</th><th style="width:9%">数量</th><th style="width:13%">计费方式</th><th style="width:16%">参考年价</th></tr></thead>
+    <tbody>
+      <tr><td>云服务器 ECS</td><td>4C8G · 80G ESSD PL1 · 5–10M 带宽</td><td>后端 + 后台任务 + 同步服务</td><td>1</td><td>包年包月</td><td class="num">¥2,000–4,000</td></tr>
+      <tr><td>RDS MySQL</td><td>8.0 · 2C4G · 100G · 高可用版</td><td>核心交易库，自动备份与切换</td><td>1</td><td>包年包月</td><td class="num">¥3,000–6,000</td></tr>
+      <tr><td>Redis（可选）</td><td>1G 主从</td><td>热点缓存、会话、限流、幂等键</td><td>1</td><td>包年包月</td><td class="num">¥500–1,200</td></tr>
+      <tr><td>OSS + CDN</td><td>标准存储 + CDN 按量</td><td>图片与附件</td><td>1</td><td>按量</td><td class="num">¥300–1,000</td></tr>
+      <tr><td>备份与安全</td><td>RDS 自动备份（7–14 天）+ ECS 快照 + 日志服务</td><td>可恢复、可审计</td><td>1</td><td>按量</td><td class="num">¥300–800</td></tr>
+      <tr class="total"><td colspan="5">方案 B 年度合计（参考）</td><td class="num">约 ¥6,000–13,000</td></tr>
+    </tbody>
+  </table>
+
+  <h2>三、一次性事项与“非云”费用</h2>
+  <table>
+    <thead><tr><th style="width:22%">事项</th><th>说明</th><th style="width:20%">费用</th></tr></thead>
+    <tbody>
+      <tr><td>企业实名认证 + ICP 备案</td><td>域名若要在国内云厂商正式对外服务必须备案；同时是微信/支付宝商户入驻的前置条件</td><td>免费（需准备营业执照、法人证件、核验照）</td></tr>
+      <tr><td>域名</td><td>建议长期使用公司主域名，例如 shop.company.com 指向新后台；官网继续用现域名</td><td>¥50–100/年</td></tr>
+      <tr><td>微信/支付宝商户</td><td>P2 在线支付才需要；平台按交易额收取费率（常见约 0.6%），T+1 结算至对公账户</td><td>按交易额</td></tr>
+      <tr><td>短信包（可选）</td><td>注册/登录改短信验证码时再买；目前商城用密码 + 图形验证码，可暂缓</td><td>约 ¥0.04–0.06/条</td></tr>
+    </tbody>
+  </table>
+
+  <h2>四、下单时的关键勾选（买错比买贵更麻烦）</h2>
+  <ul>
+    <li><b>地域：</b>ECS / RDS / OSS 必须同一地域（建议华东，靠近公司与客户）；ECS 与 RDS 放同一 VPC，数据库只开<strong>内网</strong>访问，不对公网暴露。</li>
+    <li><b>数据库版本：</b>MySQL 8.0，字符集 <code>utf8mb4</code>；开启自动备份与 binlog（用于回滚与对账）。</li>
+    <li><b>安全组：</b>公网只放 80/443；22 端口仅公司固定 IP 可连；RDS 3306 只允许 ECS 内网 IP。</li>
+    <li><b>账号：</b>开启 RAM 子账号与最小权限，主账号开 MFA；AccessKey 不写进代码，统一走环境变量/密钥管理。</li>
+    <li><b>防护：</b>开启实例删除保护、自动续费提醒；RDS 开启 SQL 审计（慢查询）便于后续优化。</li>
+    <li><b>发票与合同：</b>以公司主体购买并索票，避免用个人账号，后续过户麻烦。</li>
+  </ul>
+
+  <h2>五、暂时不要买（避免过度采购）</h2>
+  <ul>
+    <li>Kubernetes 容器服务、负载均衡 SLB 多可用区集群、独立 WAF 企业版——单 ECS + Nginx 足够，等真有多实例需求再加。</li>
+    <li>大流量 CDN 资源包、独立 App 服务器、数据中台类产品——小程序/App 复用同一后端即可。</li>
+    <li>第三方“建站 + 商城 SaaS”年费套餐——与我们自建数据资产的目标冲突。</li>
+  </ul>
+
+  <h2>六、现有资产的处置</h2>
+  <ul>
+    <li><b>官网与托管：</b>现有托管继续用于官网静态页，零成本保留；商城/工作台接口切到新后台后，老托管可作为回退环境。</li>
+    <li><b>飞书多维表格：</b>不删除、不续费扩容；转为<strong>只读镜像与内部协同报表</strong>，员工照旧看表，但不再作为系统数据源。</li>
+    <li><b>代码：</b>后端保持同一套接口，迁移只动数据访问层，前端无需重写。</li>
+  </ul>
+
+  <div class="foot"><span>氧芙森林 COCOACAI · 云资源采购清单</span><span>v1.0 · 2026-12-26</span></div>
+</div>
+</body>
+</html>
