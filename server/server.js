@@ -8,7 +8,18 @@ const data = require('./data');
 const captcha = require('./captcha');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8000;
+const IS_PROD = process.env.NODE_ENV === 'production';
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-insecure-secret-change-me';
+if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+  console.error('生产环境必须设置 JWT_SECRET（至少 32 位随机字符串），拒绝启动');
+  process.exit(1);
+}
+const security = require('./security');
+const loginLimiter = security.createLoginLimiter();
+const originAllowed = security.makeOriginAllowed({
+  production: IS_PROD,
+  allowlist: String(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
+});
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const TTL = 12 * 3600;
 
@@ -133,10 +144,15 @@ function h(fn) {
 route('POST', '/api/login', h(async (req, res) => {
   const { username, password } = await readBody(req);
   if (!username || !password) return send(res, 400, { error: '请输入用户名和密码' });
+  const loginKey = `${clientIp(req)}|${String(username).toLowerCase()}`;
+  const wait = loginLimiter.check(loginKey);
+  if (wait) return send(res, 429, { error: `失败次数过多，账号已临时锁定，请 ${Math.max(1, Math.ceil(wait / 60000))} 分钟后再试` });
   const user = await data.findUser(username);
   if (!user || !verifyPassword(password, user.fields['密码哈希'])) {
+    loginLimiter.fail(loginKey);
     return send(res, 401, { error: '用户名或密码错误' });
   }
+  loginLimiter.ok(loginKey);
   const u = {
     username: user.fields['用户名'],
     role: user.fields['角色'],
@@ -285,6 +301,7 @@ route('POST', '/api/sales-records/:id/agreement', h(async (req, res, id) => {
   if (!buf.length) { send(res, 400, { error: '未收到文件内容' }); return; }
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '采购销售协议').split(/[\\/]/).pop();
+  security.assertUpload(fileName, req.headers['content-type'], buf.length);
   send(res, 200, await data.uploadSalesAgreement(id, fileName, buf, req.headers['content-type']));
 }));
 route('GET', '/api/audit', h(async (req, res) => {
@@ -429,7 +446,17 @@ route('POST', '/api/shop/login', h(async (req, res) => {
     return send(res, 429, { error: '尝试过于频繁，请稍后再试' });
   }
   const body = await readBody(req);
-  const customer = await data.shopLogin(body.phone, body.password);
+  const shopKey = `${clientIp(req)}|shop|${String(body.phone || '')}`;
+  const shopWait = loginLimiter.check(shopKey);
+  if (shopWait) return send(res, 429, { error: `失败次数过多，请 ${Math.max(1, Math.ceil(shopWait / 60000))} 分钟后再试` });
+  let customer;
+  try {
+    customer = await data.shopLogin(body.phone, body.password);
+  } catch (e) {
+    loginLimiter.fail(shopKey);
+    throw e;
+  }
+  loginLimiter.ok(shopKey);
   const token = signJWT({ sub: 'shop', id: customer.id, phone: customer.phone }, JWT_SECRET, SHOP_TTL);
   send(res, 200, { token, customer });
 }));
@@ -473,6 +500,7 @@ route('POST', '/api/shop/orders/:id/proof', h(async (req, res, id) => {
   if (!buf.length) return send(res, 400, { error: '未收到文件内容' });
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '付款水单').split(/[\\/]/).pop();
+  security.assertUpload(fileName, req.headers['content-type'], buf.length);
   send(res, 200, await data.uploadShopProof(cust.code, id, fileName, buf, req.headers['content-type']));
 }));
 route('GET', '/api/shop/orders/:id/proof', h(async (req, res, id) => {
@@ -868,9 +896,18 @@ function serveStatic(req, res, urlPath) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const urlPath = url.pathname;
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  // 安全响应头
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // CORS：默认仅同源；跨域来源必须命中白名单（生产）或本地开发地址（开发）
+  const origin = req.headers.origin || '';
+  if (origin && originAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+  }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (urlPath.startsWith('/api/')) {
     const matched = matchRoute(req.method, urlPath);

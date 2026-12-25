@@ -62,7 +62,8 @@ function mapRole(affiliation) {
 }
 
 function isSuperUser(user) {
-  return !!user && (user.fields['是否超管'] === '是' || user.fields['用户名'] === SUPER_USERNAME);
+  // 超管只能由用户表中的明确权限记录决定，禁止按用户名硬编码判断
+  return !!user && user.fields['是否超管'] === '是';
 }
 function getPerms(user) {
   if (!user) return [];
@@ -1234,9 +1235,12 @@ async function getAuthByUsername(username) {
 async function seedUsers() {
   const rows = await lark.listRecords(TABLES.users);
   if (rows.length > 0) return;
-  // 首次初始化账号的默认密码：仅占位，真实密码必须通过环境变量 ADMIN_PWD / BONDED_PWD 下发
-  const adminPwd = process.env.ADMIN_PWD || 'ChangeMe@123';
-  const bondedPwd = process.env.BONDED_PWD || 'ChangeMe@123';
+  const isProd = process.env.NODE_ENV === 'production';
+  const adminPwd = process.env.ADMIN_PWD || (isProd ? '' : 'ChangeMe@123');
+  const bondedPwd = process.env.BONDED_PWD || (isProd ? '' : 'ChangeMe@123');
+  if (!adminPwd || !bondedPwd) {
+    throw new Error('首次初始化账号必须通过环境变量 ADMIN_PWD / BONDED_PWD 设置密码，生产环境禁止使用默认密码');
+  }
   await lark.createRecord(TABLES.users, {
     用户名: SUPER_USERNAME,
     密码哈希: hashPassword(adminPwd),
