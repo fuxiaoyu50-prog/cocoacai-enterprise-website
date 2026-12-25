@@ -1,0 +1,3773 @@
+'use strict';
+const lark = require('./lark');
+const { hashPassword, verifyPassword } = require('./auth');
+const smtp = require('./smtp');
+const wx = require('./wx');
+
+const TABLES = {
+  bonded: process.env.TABLE_BONDED || '',
+  shanghai_in: process.env.TABLE_SHANGHAI_IN || '',
+  shanghai_out: process.env.TABLE_SHANGHAI_OUT || '',
+  pickup: process.env.TABLE_PICKUP || '',
+  supp_in: process.env.TABLE_SUPP_IN || '',
+  supp_out: process.env.TABLE_SUPP_OUT || '',
+  dict: process.env.TABLE_DICT || '',
+  users: process.env.TABLE_USERS || '',
+  audit: process.env.TABLE_AUDIT || '',
+  registrations: process.env.TABLE_REGISTRATIONS || '',
+  shipping: process.env.TABLE_SHIPPING || '',
+  notifications: process.env.TABLE_NOTIFICATIONS || '',
+  reset_codes: process.env.TABLE_RESET_CODES || '',
+  orders: process.env.TABLE_ORDERS || '',
+  sales: process.env.TABLE_SALES || '',
+  production: process.env.TABLE_PRODUCTION || '',
+  // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
+  shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
+  shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
+  shop_customers: process.env.TABLE_SHOP_CUSTOMERS || 'tblqTWhwh3qfKodW',
+  shop_orders: process.env.TABLE_SHOP_ORDERS || 'tblyK05FJ4tgrGII',
+  shop_items: process.env.TABLE_SHOP_ITEMS || 'tbl0mVDMSBm3x7Ak',
+};
+
+// ---------- 权限模型 ----------
+const PERMISSIONS = [
+  { key: 'perm_admin', label: '权限管理' },
+  { key: 'user_admin', label: '用户管理' },
+  { key: 'approve', label: '注册审批' },
+  { key: 'register', label: '代注册新操作员' },
+  { key: 'bonded_edit', label: '保税仓数据（查看/修改）' },
+  { key: 'shanghai_edit', label: '上海仓数据（查看/修改）' },
+  { key: 'pickup', label: '保税仓出库（原提货）' },
+  { key: 'ship_apply', label: '待处理发货需求' },
+  { key: 'ship_handle', label: '发货历史记录' },
+  { key: 'audit', label: '操作日志查看' },
+  { key: 'stats', label: '汇总统计查看' },
+  { key: 'sales', label: '销售管理' },
+  { key: 'production', label: '生产使用明细' },
+  { key: 'shop', label: '氧芙商城（商品/订单/客户）' },
+];
+const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
+const DEFAULT_PERMS_BY_ROLE = {
+  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'shop'],
+  bonded: ['bonded_edit', 'ship_apply', 'stats'],
+};
+const SUPER_USERNAME = '傅小渝';
+
+const AFFILIATION_ROLE = {
+  氧芙森林内部管理员: 'admin',
+  合作商操作员: 'bonded',
+};
+function mapRole(affiliation) {
+  return AFFILIATION_ROLE[String(affiliation || '').trim()] || '';
+}
+
+function isSuperUser(user) {
+  return !!user && (user.fields['是否超管'] === '是' || user.fields['用户名'] === SUPER_USERNAME);
+}
+function getPerms(user) {
+  if (!user) return [];
+  if (isSuperUser(user)) return ALL_PERM_KEYS.slice();
+  const raw = user.fields['权限'];
+  if (raw) {
+    try {
+      const a = JSON.parse(raw);
+      if (Array.isArray(a)) return a.filter((k) => ALL_PERM_KEYS.includes(k));
+    } catch (_) { /* fallthrough to role default */ }
+  }
+  return (DEFAULT_PERMS_BY_ROLE[user.fields['角色']] || DEFAULT_PERMS_BY_ROLE.bonded).slice();
+}
+
+function stripHash(rows, key) {
+  return rows.map((r) => {
+    const fields = { ...r.fields };
+    delete fields[key];
+    return { record_id: r.record_id, fields };
+  });
+}
+function nowISO() { return new Date().toISOString(); }
+function todayStr() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+// 聚合结果短缓存：同一瞬间的重复统计请求不再重复计算（写入时由 audit 统一清空）
+const aggCache = new Map();
+async function aggCached(key, ttl, fn) {
+  const hit = aggCache.get(key);
+  if (hit && Date.now() - hit.at < ttl) return hit.val;
+  const val = await fn();
+  aggCache.set(key, { at: Date.now(), val });
+  return val;
+}
+async function audit(actor, action, target, detail) {
+  aggCache.clear();
+  try {
+    await lark.createRecord(TABLES.audit, {
+      日志: `${action} @ ${target}`,
+      操作人: actor || 'system',
+      动作: action,
+      对象: target,
+      详情: detail || '',
+      时间: nowISO(),
+    });
+  } catch (e) {
+    console.error('audit write failed:', e.message);
+  }
+}
+
+// ---------- 通用 CRUD ----------
+async function listTable(key) { return lark.listRecords(TABLES[key]); }
+async function createRow(key, fields, actor) {
+  if (OUTBOUND_KEYS.includes(key) && fields && fields['生产单号']) await ensureOutboundOrderField(key);
+  if (OUTBOUND_KEYS.includes(key)) await assertOutboundStock(key, [fields]);
+  const res = await lark.createRecord(TABLES[key], fields);
+  await autoAddSourceDict(fields, actor);
+  await audit(actor, 'create', key, JSON.stringify(fields));
+  await autoLinkInbound(key, fields, res.record_id);
+  await autoLinkUpstream(key, fields);
+  await createSalesFromOutbound(key, fields, res.record_id);
+  await createProductionFromOutbound(key, fields, res.record_id);
+  return res;
+}
+// ---------- 销售管理 ----------
+// 规则：用途为「销售」的出库，出库即扣减库存（出库表本来就减库存），同时生成一条待处理销售事项
+const OUTBOUND_KEYS = ['pickup', 'shanghai_out', 'supp_out'];
+// 出库表「生产单号」字段：首次用到时自动补进表结构（幂等，进程内只尝试一次）
+const outOrderFieldPromises = {};
+function ensureOutboundOrderField(key) {
+  const tableId = TABLES[key];
+  if (!tableId) return Promise.resolve();
+  if (!outOrderFieldPromises[key]) {
+    outOrderFieldPromises[key] = (async () => {
+      const existing = new Set(await lark.listFields(tableId));
+      if (!existing.has('生产单号')) await lark.createField(tableId, '生产单号', 1);
+    })().catch((e) => {
+      delete outOrderFieldPromises[key];
+      console.error(`ensure 生产单号 field failed (${key}):`, e.message);
+    });
+  }
+  return outOrderFieldPromises[key];
+}
+// 订单表「来源记录ID」字段：记录由哪条出库申请自动生成，便于出库取消时联动取消待处理发货需求
+let orderSourceFieldPromise = null;
+function ensureOrderSourceField() {
+  const tableId = TABLES.orders;
+  if (!tableId) return Promise.resolve(false);
+  if (!orderSourceFieldPromise) {
+    orderSourceFieldPromise = (async () => {
+      const existing = new Set(await lark.listFields(tableId));
+      if (!existing.has('来源记录ID')) await lark.createField(tableId, '来源记录ID', 1);
+      return true;
+    })().catch((e) => {
+      orderSourceFieldPromise = null;
+      console.error('ensure orders 来源记录ID field failed:', e.message);
+      return false;
+    });
+  }
+  return orderSourceFieldPromise;
+}
+async function createSalesFromOutbound(key, f, sourceId) {
+  if (!TABLES.sales || !OUTBOUND_KEYS.includes(key)) return null;
+  if (String(f['用途'] || '').trim() !== '销售') return null;
+  const qty = Number(f['发货数量']) || 0;
+  if (!qty) return null;
+  const srcId = String(sourceId || '');
+  if (srcId) {
+    const exist = await lark.listRecords(TABLES.sales);
+    if (exist.some((r) => String(r.fields['来源记录ID'] || '') === srcId)) return null;
+  }
+  const warehouse = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : String(f['仓库'] || '');
+  // 同步在「待处理发货需求」生成待处理订单，点「处理订单」即可进入发货申请
+  const orderNo = genCustomerOrderNo();
+  if (TABLES.orders) {
+    const hasSrc = await ensureOrderSourceField();
+    const orderFields = {
+      订单号: orderNo,
+      订单类型: '采购',
+      品牌公司: String(f['收货方'] || f['收货人'] || '').trim(),
+      收货人: '',
+      联系电话: '',
+      收货地址: String(f['收货信息'] || '').trim(),
+      用途: '销售',
+      产品名称: String(f['产品名称'] || ''),
+      数量: qty,
+      单位: String(f['数量单位'] || ''),
+      样品说明: '',
+      状态: ORDER_PENDING,
+      提交时间: nowISO(),
+      openid: '',
+    };
+    if (hasSrc && srcId) orderFields['来源记录ID'] = srcId;
+    try {
+      await lark.createRecord(TABLES.orders, orderFields);
+    } catch (e) {
+      if (orderFields['来源记录ID'] === undefined) throw e;
+      // 新字段写入失败时退回不带来源ID创建，避免出库已写入却整体报错（取消时仍有字段兜底匹配）
+      console.error('create order with 来源记录ID failed, retry without:', e.message);
+      delete orderFields['来源记录ID'];
+      await lark.createRecord(TABLES.orders, orderFields);
+    }
+  }
+  return lark.createRecord(TABLES.sales, {
+    客户名称: '',
+    采购产品名称: String(f['产品名称'] || ''),
+    采购数量: qty,
+    数量单位: String(f['数量单位'] || ''),
+    收货信息: String(f['收货信息'] || ''),
+    合同金额: 0,
+    付款方式: '',
+    付款日期: '',
+    协议文件名: '',
+    状态: '待处理',
+    仓库: warehouse,
+    出库日期: String(f['出库日期'] || todayStr()),
+    来源记录ID: srcId,
+    创建时间: nowISO(),
+    备注: String(f['备注'] || ''),
+  });
+}
+async function listSales() {
+  if (!TABLES.sales) return [];
+  return lark.listRecords(TABLES.sales);
+}
+async function updateSales(recordId, body, actor) {
+  if (!TABLES.sales) throw new Error('销售表未配置');
+  const fields = {};
+  for (const k of ['客户名称', '收货信息', '付款方式', '付款日期', '备注', '状态']) {
+    if (body[k] !== undefined) fields[k] = String(body[k] || '').trim();
+  }
+  if (body['合同金额'] !== undefined) fields['合同金额'] = Number(body['合同金额']) || 0;
+  if (fields['付款方式'] && !['付款发货', '周期结算'].includes(fields['付款方式'])) throw new Error('付款方式只能选择 付款发货 或 周期结算');
+  // 付款发货无需付款日期；周期结算允许暂不填付款日期（客户加急需先发货），后续补齐
+  if (fields['付款方式'] === '付款发货') fields['付款日期'] = '';
+  if (fields['客户名称'] && fields['付款方式']) fields['状态'] = '已登记';
+  await lark.updateRecord(TABLES.sales, recordId, fields);
+  await audit(actor, 'update', `sales:${recordId}`, JSON.stringify(fields));
+  return { ok: true, fields };
+}
+// 上传采购销售协议（附件字段 + 文件名冗余存储便于列表展示）
+async function uploadSalesAgreement(recordId, fileName, buf, contentType) {
+  if (!TABLES.sales) throw new Error('销售表未配置');
+  const fileToken = await lark.uploadMedia(fileName, buf, contentType);
+  await lark.updateRecord(TABLES.sales, recordId, { 采购协议: [{ file_token: fileToken }], 协议文件名: fileName });
+  return { fileName };
+}
+
+// ---------- 生产使用明细（用途=生产） ----------
+const PROD_FIELDS = [
+  ['代工厂名称', 1], ['加工工艺', 1], ['投料数量', 2], ['投料单位', 1],
+  ['生产产品', 1], ['包装规格', 1], ['产出数量', 2], ['产出单位', 1],
+  ['状态', 1], ['来源出库记录ID', 1], ['来源仓库', 1], ['仓库', 1],
+  ['来源产品名称', 1], ['批次号', 1], ['出库日期', 1], ['完成时间', 1],
+  ['产出入库记录ID', 1], ['操作人', 1], ['创建时间', 1], ['备注', 1],
+];
+let prodTablePromise = null;
+// 生产记录表：优先用环境变量 TABLE_PRODUCTION；否则首次访问自动建表，表 ID 记入字典避免重复建表
+function ensureProductionTable() {
+  if (TABLES.production) return Promise.resolve(TABLES.production);
+  if (!prodTablePromise) {
+    prodTablePromise = (async () => {
+      const saved = await listDict('系统表ID');
+      const hit = (saved || []).find((v) => String(v).startsWith('production:'));
+      if (hit) return String(hit).slice('production:'.length);
+      const res = await lark.createTable('生产记录', PROD_FIELDS.map(([field_name, type]) => ({ field_name, type })));
+      const id = res.table_id;
+      if (!id) throw new Error('未返回 table_id');
+      await addDict('系统表ID', `production:${id}`, 'system');
+      return id;
+    })().catch((e) => { prodTablePromise = null; throw new Error(`生产记录表初始化失败：${e.message}`); });
+  }
+  return prodTablePromise;
+}
+// 生产单扩展字段（多批次合并用）：首次访问自动补进生产记录表
+const PROD_EXTRA_FIELDS = [['生产单号', 1], ['投料规格', 1], ['投料明细', 1], ['关联出库记录ID', 1], ['投料明细数', 2], ['生产完成日期', 1]];
+let prodFieldsPromise = null;
+function ensureProductionFields(tableId) {
+  if (!prodFieldsPromise) {
+    prodFieldsPromise = (async () => {
+      const existing = new Set(await lark.listFields(tableId));
+      for (const [name, type] of PROD_EXTRA_FIELDS) {
+        if (existing.has(name)) continue;
+        try { await lark.createField(tableId, name, type); } catch (e) { /* 字段已存在或无权限时忽略 */ }
+      }
+    })().catch(() => { prodFieldsPromise = null; });
+  }
+  return prodFieldsPromise;
+}
+function parseProdDetail(txt) {
+  try { const a = JSON.parse(String(txt || '[]')); return Array.isArray(a) ? a : []; } catch (_) { return []; }
+}
+function formatProdDetail(list) {
+  return JSON.stringify((list || []).map((d) => ({
+    产品: d['产品'] || '', 批次号: d['批次号'] || '', 规格: d['规格'] || '', 数量: d['数量'] || 0, 单位: d['单位'] || '', kg: d['kg'] || 0,
+  })));
+}
+function prodDetailText(list) {
+  return (list || []).map((d) => `${d['产品'] || ''} 批次${d['批次号'] || '—'} ${d['规格'] || ''} ${d['数量']}${d['单位'] || ''}=${d['kg']}kg`).join('；');
+}
+function genProductionOrderNo(rows) {
+  const d = new Date();
+  const day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const prefix = `PB-${day}-`;
+  const used = rows.map((r) => String(r.fields['生产单号'] || '')).filter((v) => v.startsWith(prefix));
+  return `${prefix}${String(used.length + 1).padStart(2, '0')}`;
+}
+// 多批次合并为一张生产单：一次投料数个批次，投料数量按 kg 合计
+async function mergeProductionItems(recordIds, orderNo, actor) {
+  const tableId = await ensureProductionTable();
+  await ensureProductionFields(tableId);
+  const ids = Array.from(new Set((recordIds || []).map((x) => String(x || '')).filter(Boolean)));
+  if (!ids.length) throw new Error('请先勾选要合并的投料事项');
+  const rows = await lark.listRecords(tableId);
+  const items = rows.filter((r) => ids.includes(r.record_id) && !['已完成', '已归并', '已取消'].includes(String(r.fields['状态'] || '')));
+  if (items.length !== ids.length) throw new Error('部分投料事项不存在、已合并或已完成，请刷新后重试');
+  const detail = items.map((r) => {
+    const f = r.fields || {};
+    const qty = Number(f['投料数量']) || 0;
+    const spec = String(f['投料规格'] || '');
+    const kg = spec ? calcSubtotal(spec, qty) : (String(f['投料单位'] || '').toLowerCase().includes('kg') ? qty : 0);
+    return { 产品: String(f['来源产品名称'] || ''), 批次号: String(f['批次号'] || ''), 规格: spec, 数量: qty, 单位: String(f['投料单位'] || ''), kg: round3(kg) };
+  });
+  const srcIds = items.map((r) => String(r.fields['来源出库记录ID'] || '')).filter(Boolean);
+  let no = String(orderNo || '');
+  const target = no ? rows.find((r) => String(r.fields['生产单号'] || '') === no && String(r.fields['状态'] || '') !== '已完成') : null;
+  if (no && !target) throw new Error('指定的生产单不存在或已完成');
+  let totalCount = detail.length;
+  if (target) {
+    const merged = parseProdDetail(target.fields['投料明细']).concat(detail);
+    totalCount = merged.length;
+    await lark.updateRecord(tableId, target.record_id, {
+      投料数量: round3(merged.reduce((s, d) => s + (Number(d.kg) || 0), 0)),
+      投料单位: 'kg',
+      投料明细: formatProdDetail(merged),
+      投料明细数: merged.length,
+      关联出库记录ID: Array.from(new Set([...String(target.fields['关联出库记录ID'] || '').split(',').filter(Boolean), ...srcIds])).join(','),
+      备注: prodDetailText(merged),
+    });
+  } else {
+    no = genProductionOrderNo(rows);
+    const first = items[0].fields || {};
+    await lark.createRecord(tableId, {
+      生产单号: no,
+      状态: '待处理',
+      投料数量: round3(detail.reduce((s, d) => s + (Number(d.kg) || 0), 0)),
+      投料单位: 'kg',
+      投料规格: '',
+      投料明细: formatProdDetail(detail),
+      投料明细数: detail.length,
+      关联出库记录ID: srcIds.join(','),
+      来源仓库: String(first['来源仓库'] || ''),
+      仓库: String(first['仓库'] || first['来源仓库'] || ''),
+      出库日期: String(first['出库日期'] || todayStr()),
+      代工厂名称: '',
+      加工工艺: '',
+      生产产品: '',
+      包装规格: '',
+      产出数量: 0,
+      产出单位: '',
+      完成时间: '',
+      产出入库记录ID: '',
+      操作人: String(actor || ''),
+      创建时间: nowISO(),
+      备注: prodDetailText(detail),
+    });
+  }
+  for (const r of items) {
+    await lark.updateRecord(tableId, r.record_id, { 状态: '已归并', 备注: `已归并到生产单 ${no}` });
+  }
+  await audit(actor, 'production_merge', `production:${no}`, `${items.length} 个批次`);
+  return { ok: true, 生产单号: no, 批次数: totalCount };
+}
+// 拆回：把合并进生产单的批次恢复为待处理
+async function splitProductionOrder(recordId, actor) {
+  const tableId = await ensureProductionTable();
+  await ensureProductionFields(tableId);
+  const rows = await lark.listRecords(tableId);
+  const order = rows.find((r) => r.record_id === recordId);
+  if (!order) throw new Error('生产单不存在');
+  const no = String(order.fields['生产单号'] || '');
+  if (!no) throw new Error('该记录不是合并后的生产单');
+  if (String(order.fields['状态'] || '') === '已完成') throw new Error('已完成的生产单不能拆回');
+  const children = rows.filter((r) => String(r.fields['备注'] || '').includes(`已归并到生产单 ${no}`));
+  for (const c of children) {
+    await lark.updateRecord(tableId, c.record_id, { 状态: '待处理', 备注: '' });
+  }
+  await lark.updateRecord(tableId, recordId, { 状态: '已取消', 备注: `已拆回（原生产单 ${no}）` });
+  await audit(actor, 'production_split', `production:${no}`, `${children.length} 个批次`);
+  return { ok: true, 批次数: children.length };
+}
+// 用途=生产 的出库 → 生成待处理生产事项（与待处理发货需求同思路：可先提交，缺项红字提醒，可反复补填）
+async function createProductionFromOutbound(key, f, sourceId) {
+  if (!OUTBOUND_KEYS.includes(key)) return null;
+  if (String(f['用途'] || '').trim() !== '生产') return null;
+  const qty = Number(f['发货数量']) || 0;
+  if (!qty) return null;
+  const tableId = await ensureProductionTable();
+  await ensureProductionFields(tableId);
+  const srcId = String(sourceId || '');
+  if (srcId) {
+    const rows = await lark.listRecords(tableId);
+    if (rows.some((r) => String(r.fields['来源出库记录ID'] || '') === srcId)) return null;
+  }
+  const source = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : String(f['仓库'] || '');
+  const dest = String(f['收货方'] || f['收货人'] || '').trim();
+  const whs = await warehouseNames();
+  const warehouse = dest && whs.has(dest) ? dest : source;
+  const created = await lark.createRecord(tableId, {
+    代工厂名称: '',
+    加工工艺: '',
+    投料数量: qty,
+    投料单位: String(f['数量单位'] || ''),
+    投料规格: String(f['产品规格'] || ''),
+    生产产品: '',
+    包装规格: '',
+    产出数量: 0,
+    产出单位: '',
+    状态: '待处理',
+    来源出库记录ID: srcId,
+    关联出库记录ID: srcId,
+    投料明细数: 1,
+    来源仓库: source,
+    仓库: warehouse,
+    来源产品名称: String(f['产品名称'] || ''),
+    批次号: String(f['批次号'] || ''),
+    出库日期: String(f['出库日期'] || todayStr()),
+    完成时间: '',
+    产出入库记录ID: '',
+    操作人: '',
+    创建时间: nowISO(),
+    备注: String(f['备注'] || ''),
+  });
+  // 出库时已选生产单：直接把这条投料事项并入该生产单（并入失败不阻断出库本身）
+  const orderNo = String(f['生产单号'] || '').trim();
+  if (orderNo && created && created.record_id) {
+    try {
+      await mergeProductionItems([created.record_id], orderNo, '');
+    } catch (e) {
+      console.error('attach to production order failed:', e.message);
+    }
+  }
+  return created;
+}
+async function listProduction() {
+  const tableId = await ensureProductionTable();
+  return lark.listRecords(tableId);
+}
+// 暂时保存：只落库已填内容，不改变「已完成」状态
+async function updateProduction(recordId, body, actor) {
+  const tableId = await ensureProductionTable();
+  const fields = {};
+  for (const k of ['代工厂名称', '加工工艺', '投料单位', '生产产品', '包装规格', '产出单位', '备注']) {
+    if (body[k] !== undefined) fields[k] = String(body[k] || '').trim();
+  }
+  for (const k of ['投料数量', '产出数量']) {
+    if (body[k] !== undefined) fields[k] = Number(body[k]) || 0;
+  }
+  const rows = await lark.listRecords(tableId);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('生产事项不存在');
+  if (String(rec.fields['状态'] || '') !== '已完成') fields['状态'] = '暂时保存';
+  fields['操作人'] = String(actor || '');
+  await lark.updateRecord(tableId, recordId, fields);
+  await audit(actor, 'production_save', `production:${recordId}`, JSON.stringify(fields));
+  return { ok: true };
+}
+// 生产数据修改（生产记录明细）：覆盖本记录字段，并把已完成的产出出库/产出入库同步成新数据
+async function updateProductionFull(recordId, body, actor) {
+  const tableId = await ensureProductionTable();
+  await ensureProductionFields(tableId);
+  const rows = await lark.listRecords(tableId);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('生产记录不存在');
+  const old = rec.fields || {};
+  const isOrder = !!String(old['生产单号'] || '');
+  const fields = {};
+  for (const k of ['代工厂名称', '加工工艺', '投料单位', '生产产品', '包装规格', '产出单位', '仓库', '备注', '生产完成日期']) {
+    if (body[k] !== undefined) fields[k] = String(body[k] || '').trim();
+  }
+  // 合并生产单的投料数量/单位由各批次汇总，不允许单点改动（否则与投料明细对不上）
+  if (!isOrder) {
+    if (body['投料数量'] !== undefined) fields['投料数量'] = Number(body['投料数量']) || 0;
+    if (body['投料单位'] !== undefined) fields['投料单位'] = String(body['投料单位'] || '').trim();
+  }
+  if (body['产出数量'] !== undefined) fields['产出数量'] = Number(body['产出数量']) || 0;
+  fields['操作人'] = String(actor || '');
+  await lark.updateRecord(tableId, recordId, fields);
+  const merged = { ...old, ...fields };
+  // 已完成的生产：下游「产出入库（supp_in）」原地改成新数据，不新增记录；历史遗留的产出出库行直接清理
+  const synced = { inbound: 0, cleanedOut: 0 };
+  if (String(merged['状态'] || '') === '已完成') {
+    const factory = String(merged['代工厂名称'] || '').trim() || '生产车间';
+    const product = String(merged['生产产品'] || '').trim();
+    const spec = String(merged['包装规格'] || '').trim();
+    const unit = String(merged['产出单位'] || '').trim();
+    const qty = Number(merged['产出数量']) || 0;
+    const warehouse = String(merged['仓库'] || merged['来源仓库'] || '').trim();
+    const batch = String(merged['批次号'] || '');
+    const kg = calcSubtotal(spec, qty);
+    const inTag = `生产产出（来源生产记录:${recordId}）`;
+    synced.cleanedOut = await removeLegacyProduceOut(recordId);
+    if (TABLES.supp_in) {
+      const ins = await lark.listRecords(TABLES.supp_in);
+      for (const r of ins.filter((x) => String(x.fields['备注'] || '').includes(inTag))) {
+        // eslint-disable-next-line no-await-in-loop
+        await lark.updateRecord(TABLES.supp_in, r.record_id, {
+          仓库: warehouse,
+          货物来源: factory,
+          供应商: factory,
+          产品名称: product,
+          批次号: batch,
+          产品规格: spec,
+          规格单位: unit,
+          到货数量: qty,
+          数量单位: unit,
+          '小计(kg)': kg,
+        });
+        synced.inbound += 1;
+      }
+    }
+  }
+  await audit(actor, 'production_edit', `production:${recordId}`, JSON.stringify(fields));
+  return { ok: true, synced };
+}
+// 完成生产：产出物自动入库到来源仓库（补充仓储入库申请及记录），并标记事项完结
+async function completeProduction(recordId, actor) {
+  const tableId = await ensureProductionTable();
+  await ensureProductionFields(tableId);
+  const rows = await lark.listRecords(tableId);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('生产事项不存在');
+  const f = rec.fields || {};
+  if (String(f['状态'] || '') === '已完成' && String(f['产出入库记录ID'] || '')) {
+    return { ok: true, already: true, inboundId: String(f['产出入库记录ID'] || '') };
+  }
+  const product = String(f['生产产品'] || '').trim();
+  if (!product) throw new Error('请先填写「生产产品」再完成生产');
+  const outQty = Number(f['产出数量']) || 0;
+  if (!outQty) throw new Error('请先填写「产出数量」再完成生产');
+  const warehouse = String(f['仓库'] || f['来源仓库'] || '').trim();
+  if (!warehouse) throw new Error('缺少产出物入库仓库');
+  const qtyUnit = String(f['产出单位'] || '').trim();
+  const spec = String(f['包装规格'] || '').trim();
+  const date = todayStr();
+  const factory = String(f['代工厂名称'] || '').trim() || '生产车间';
+  // 生产产出直接入库到「入库仓库」（补充仓储 · 入库申请及记录），不再额外生成一条代工厂出库
+  const inRow = await lark.createRecord(TABLES.supp_in, {
+    入库日期: date,
+    仓库: warehouse,
+    货柜号: '',
+    货物来源: factory,
+    供应商: factory,
+    产品名称: product,
+    批次号: String(f['批次号'] || ''),
+    产品规格: spec,
+    规格单位: qtyUnit,
+    到货数量: outQty,
+    数量单位: qtyUnit,
+    '小计(kg)': calcSubtotal(spec, outQty),
+    备注: `生产产出（来源生产记录:${recordId}）`,
+    入库时间: nowISO(),
+  });
+  // 历史遗留：旧逻辑会先生成一条「生产产出出库」，现行规则不再需要，顺手清掉
+  const cleanedOut = await removeLegacyProduceOut(recordId);
+  await lark.updateRecord(tableId, recordId, {
+    状态: '已完成',
+    // 完成口径统一用「生产完成日期」（默认今天，可事后在「生产记录明细 → 编辑」里改成实际完成日期）
+    生产完成日期: String(f['生产完成日期'] || date),
+    产出入库记录ID: String(inRow.record_id || ''),
+    操作人: String(actor || ''),
+  });
+  // 合并型生产单：把归并进来的各批次事项一并标记为已完成，避免残留在待处理列表
+  const orderNo = String(f['生产单号'] || '');
+  if (orderNo) {
+    const children = rows.filter((r) => String(r.fields['备注'] || '').includes(`已归并到生产单 ${orderNo}`));
+    for (const c of children) {
+      // eslint-disable-next-line no-await-in-loop
+      await lark.updateRecord(tableId, c.record_id, { 状态: '已完成' });
+    }
+  }
+  await audit(actor, 'production_complete', `production:${recordId}`, `${product} ${outQty}${qtyUnit}：${factory} → ${warehouse}`);
+  return {
+    ok: true,
+    inboundId: String(inRow.record_id || ''),
+    cleanedOut,
+    warehouse,
+    factory,
+    product,
+    数量: outQty,
+  };
+}
+// 清理历史遗留的「生产产出出库」行（旧逻辑：生产完成先生成一条代工厂出库，现行规则只入库）
+async function removeLegacyProduceOut(recordId) {
+  if (!TABLES.supp_out) return 0;
+  const tag = `生产产出出库（来源生产记录:${String(recordId)}）`;
+  const rows = await lark.listRecords(TABLES.supp_out);
+  let n = 0;
+  for (const r of rows) {
+    if (!String(r.fields['备注'] || '').includes(tag)) continue;
+    // eslint-disable-next-line no-await-in-loop
+    await lark.deleteRecord(TABLES.supp_out, r.record_id);
+    n += 1;
+  }
+  return n;
+}
+// 同一「产品+货柜+批次+规格+数量+日期」是否已存在对应流水（用于避免重复生成）
+function flowSame(r, f, qtyField, qty, date, warehouse) {
+  const same = String(r.fields['产品名称'] || '') === String(f['产品名称'] || '')
+    && String(r.fields['货柜号'] || '') === String(f['货柜号'] || '')
+    && String(r.fields['批次号'] || '') === String(f['批次号'] || '')
+    && String(r.fields['产品规格'] || '') === String(f['产品规格'] || '')
+    && Number(r.fields[qtyField] || 0) === Number(qty)
+    && String(r.fields['出库日期'] || r.fields['入库日期'] || '') === String(date || '');
+  if (!same) return false;
+  if (!warehouse) return true;
+  return String(r.fields['仓库'] || r.fields['收货方'] || r.fields['收货人'] || '') === warehouse;
+}
+// 上游仓库是否已有同一条出库流水
+async function findOutbound(source, f, qty, date) {
+  let rows = [];
+  if (source === '保税仓') rows = await lark.listRecords(TABLES.pickup);
+  else if (source === '上海仓') rows = await lark.listRecords(TABLES.shanghai_out);
+  else rows = (await lark.listRecords(TABLES.supp_out)).filter((r) => String(r.fields['仓库'] || '') === source);
+  return rows.find((r) => flowSame(r, f, '发货数量', qty, date, null)) || null;
+}
+// 下游仓库是否已有同一条入库流水
+async function findInbound(target, f, qty, date) {
+  let rows = [];
+  if (target === '保税仓') rows = await lark.listRecords(TABLES.bonded);
+  else if (target === '上海仓') rows = await lark.listRecords(TABLES.shanghai_in);
+  else rows = (await lark.listRecords(TABLES.supp_in)).filter((r) => String(r.fields['仓库'] || '') === target);
+  return rows.find((r) => flowSame(r, f, '到货数量', qty, date, null)) || null;
+}
+// 自动入库标记：备注里带上「来源出库:记录ID」，上游改日期/数量时可按此定位到同一条下游记录并同步
+const AUTO_IN_TAG = '自动入库';
+function autoInRemark(srcId, userRemark) {
+  const tag = `${AUTO_IN_TAG}（来源出库:${srcId}）`;
+  const u = String(userRemark || '').trim();
+  return u ? `${tag} ${u}` : tag;
+}
+function inboundTableOf(name) {
+  if (name === '上海仓') return TABLES.shanghai_in;
+  if (name === '保税仓') return TABLES.bonded;
+  return TABLES.supp_in;
+}
+// 按来源出库记录ID查找自动生成的下游入库记录
+async function findAutoInbound(srcId) {
+  if (!srcId) return null;
+  const key = `来源出库:${srcId}`;
+  const tables = [TABLES.shanghai_in, TABLES.bonded, TABLES.supp_in].filter(Boolean);
+  for (const t of tables) {
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await lark.listRecords(t);
+    const hit = rows.find((r) => String((r.fields || {})['备注'] || '').includes(key));
+    if (hit) return { table: t, record: hit };
+  }
+  return null;
+}
+// 按「仓库 + 产品+货柜+批次+规格+数量+日期」查找下游入库记录（兼容早期没有标记的历史数据）
+async function findInboundRow(target, f, qty, date) {
+  if (!target) return null;
+  const t = inboundTableOf(target);
+  if (!t) return null;
+  const rows = await lark.listRecords(t);
+  const hit = rows.find((r) => {
+    const rf = r.fields || {};
+    if (target !== '保税仓' && target !== '上海仓' && String(rf['仓库'] || '') !== target) return false;
+    return flowSame(r, f, '到货数量', qty, date, null);
+  });
+  return hit ? { table: t, record: hit } : null;
+}
+// 上游出库记录变更时，把下游自动生成的入库记录改成一致（同一条记录，不新增）
+async function updateInboundRow(found, key, f, qty, date) {
+  const source = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : String(f['仓库'] || '');
+  const fields = {
+    产品名称: f['产品名称'] || '',
+    货物来源: source,
+    供应商: f['供应商'] || '',
+    原料原产地: f['原料原产地'] || '',
+    货柜号: f['货柜号'] || '',
+    批次号: f['批次号'] || '',
+    产品规格: f['产品规格'] || '',
+    规格单位: f['规格单位'] || '',
+    数量单位: f['数量单位'] || '',
+    '小计(kg)': calcSubtotal(f['产品规格'], qty),
+    到货数量: qty,
+    入库日期: date,
+  };
+  await lark.updateRecord(found.table, found.record.record_id, fields);
+}
+// 上游出库新增/修改后同步下游入库：同一条来源记录只对应一条下游入库，改日期改数量都同步过去
+async function syncLinkedInbound(key, before, after, srcId) {
+  if (!OUTBOUND_KEYS.includes(key) || !after) return null;
+  const pick = (f) => String((key === 'shanghai_out' ? (f['收货人'] || f['收货方']) : (f['收货方'] || f['收货人'])) || '').trim();
+  const oldName = before ? pick(before) : '';
+  const newName = pick(after);
+  const whs = await warehouseNames();
+  const qty = Number(after['发货数量']) || 0;
+  const date = after['出库日期'] || todayStr();
+  const purpose = String(after['用途'] || '').trim();
+  const keep = !!newName && newName !== '保税仓' && whs.has(newName) && qty > 0 && purpose !== '销售' && purpose !== '生产';
+
+  let found = await findAutoInbound(srcId);
+  if (!found && before) {
+    // 兼容老数据：没有标记的入库，按旧字段（含旧日期）找一次
+    const oldQty = Number(before['发货数量']) || 0;
+    if (oldName && oldQty > 0) found = await findInboundRow(oldName, before, oldQty, before['出库日期'] || todayStr());
+  }
+  if (found) {
+    if (!keep) {
+      // 收货方不再是仓库：撤销此前自动生成的下游入库
+      await lark.deleteRecord(found.table, found.record.record_id);
+      return { removed: true };
+    }
+    if (oldName && oldName !== newName) {
+      // 换成另一个仓库：删掉旧仓库的那条，再在新仓库生成
+      await lark.deleteRecord(found.table, found.record.record_id);
+      await autoLinkInbound(key, after, srcId);
+      return { moved: true };
+    }
+    await updateInboundRow(found, key, after, qty, date);
+    return { updated: true };
+  }
+  if (keep) {
+    await autoLinkInbound(key, after, srcId);
+    return { created: true };
+  }
+  return null;
+}
+// 新规则（2026-12）：下游录入入库时，上游不再自动生成出库流水
+// 只有「上游出库」记录里收货方明确指向下游仓库时，才自动生成下游入库（见 autoLinkInbound）
+async function autoLinkUpstream() {
+  return null;
+}
+// 出库/发货类记录：收货方（或收货人）命中「货物来源」字典中的仓库词条时，自动生成该仓库的入库记录
+async function autoLinkInbound(key, f, srcId) {
+  if (!f) return;
+  if (key === 'pickup') {
+    // 保税仓出库明确指向下游仓库（如 上海仓 / 百利佳仓库）→ 自动生成下游入库
+    await linkInbound({
+      source: '保税仓',
+      receiver: f['收货方'] || f['收货人'],
+      fields: f,
+      qty: Number(f['发货数量']) || 0,
+      date: f['出库日期'],
+      srcId,
+    });
+  } else if (key === 'shanghai_out') {
+    await linkInbound({
+      source: '上海仓',
+      receiver: f['收货人'] || f['收货方'],
+      fields: f,
+      qty: Number(f['发货数量']) || 0,
+      date: f['出库日期'],
+      srcId,
+    });
+  } else if (key === 'supp_out') {
+    await linkInbound({
+      source: String(f['仓库'] || ''),
+      receiver: f['收货方'] || f['收货人'],
+      fields: f,
+      qty: Number(f['发货数量']) || 0,
+      date: f['出库日期'],
+      srcId,
+    });
+  }
+}
+async function linkInbound({ source, receiver, fields, qty, date, srcId }) {
+  const name = String(receiver || '').trim();
+  if (!name || !qty) return null;
+  // 销售出库：货物已售出，不属于我方库存；生产出库：原料送厂加工消耗，产出由「完成生产」单独生成产出入库
+  // 两种情况即使收货方名称与仓库词条同名，也不生成下游入库（否则原料被重新入库，等于没扣）
+  const purpose = String((fields || {})['用途'] || '').trim();
+  if (purpose === '销售' || purpose === '生产') return null;
+  // 保税仓货物均来自海外、补充仓/上海仓属境内仓，境内仓不可能发货到保税仓，故不自动生成保税仓入库
+  if (name === '保税仓') return null;
+  const whs = await warehouseNames();
+  if (!whs.has(name)) return null; // 普通客户不进入仓库库存
+  const f = fields || {};
+  // 已有同一条入库流水则跳过，避免重复
+  if (await findInbound(name, f, qty, date || todayStr())) return { skipped: true };
+  const base = {
+    产品名称: f['产品名称'] || '',
+    货物来源: source || '',
+    供应商: f['供应商'] || '',
+    原料原产地: f['原料原产地'] || '',
+    货柜号: f['货柜号'] || '',
+    批次号: f['批次号'] || '',
+    产品规格: f['产品规格'] || '',
+    规格单位: f['规格单位'] || '',
+    数量单位: f['数量单位'] || '',
+    '小计(kg)': calcSubtotal(f['产品规格'], qty),
+    备注: srcId ? autoInRemark(srcId, f['备注']) : (f['备注'] || ''),
+  };
+  if (name === '上海仓') {
+    await lark.createRecord(TABLES.shanghai_in, {
+      ...base,
+      到货数量: qty,
+      入库日期: date || todayStr(),
+      入库时间: nowISO(),
+      来源货柜: f['货柜号'] || '',
+    });
+  } else if (name === '保税仓') {
+    await lark.createRecord(TABLES.bonded, {
+      ...base,
+      到货数量: qty,
+      入库日期: date || todayStr(),
+      入库时间: nowISO(),
+      创建人: 'system',
+    });
+  } else {
+    await lark.createRecord(TABLES.supp_in, {
+      ...base,
+      仓库: name,
+      到货数量: qty,
+      入库日期: date || todayStr(),
+      入库时间: nowISO(),
+      创建人: 'system',
+    });
+  }
+  return name;
+}
+// 「货物来源」字典中的仓库词条（全局共享，任何表新增都会进入同一字典）
+async function warehouseNames() {
+  if (whCache.set && Date.now() - whCache.at < 60000) return whCache.set;
+  const rows = await lark.listRecords(TABLES.dict);
+  const set = new Set(
+    rows
+      .filter((r) => String(r.fields['类型'] || '') === '货物来源')
+      .map((r) => String(r.fields['值'] || '').trim())
+      .filter(Boolean)
+  );
+  whCache = { at: Date.now(), set };
+  return set;
+}
+// 新录入的仓库 / 货物来源（以及仓库型收货方，如「南京康普仓库」）自动沉淀为「货物来源」词条，
+// 这样新仓库会立即出现在各下拉选项里，并能被识别为仓库、自动生成下游入库与进入各类明细
+function isWarehouseName(v) {
+  return /仓|工厂|车间/.test(String(v || ''));
+}
+async function autoAddSourceDict(f, actor) {
+  if (!f) return;
+  const candidates = new Set();
+  for (const k of ['货物来源', '仓库']) {
+    const v = String(f[k] || '').trim();
+    if (v) candidates.add(v);
+  }
+  for (const k of ['收货方', '收货人']) {
+    const v = String(f[k] || '').trim();
+    if (v && isWarehouseName(v)) candidates.add(v);
+  }
+  if (!candidates.size) return;
+  try {
+    const existing = new Set(await listDict('货物来源'));
+    let changed = false;
+    for (const v of candidates) {
+      if (existing.has(v)) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await addDict('货物来源', v, actor || 'system');
+      existing.add(v);
+      changed = true;
+    }
+    if (changed) whCache = { at: 0, set: null };
+  } catch (e) {
+    console.error('auto add source dict failed:', e.message);
+  }
+}
+// 存量修复：把各表已出现的仓库名补进「货物来源」词条，并给指向仓库但缺少下游入库的历史出库补生成入库记录
+async function repairSourceDictAndInbounds(actor) {
+  try {
+    const pairs = [
+      [TABLES.bonded, ['货物来源']],
+      [TABLES.shanghai_in, ['货物来源']],
+      [TABLES.supp_in, ['仓库', '货物来源']],
+      [TABLES.pickup, ['货物来源', '收货方', '收货人']],
+      [TABLES.shanghai_out, ['货物来源', '收货方', '收货人']],
+      [TABLES.supp_out, ['仓库', '货物来源', '收货方', '收货人']],
+    ];
+    const existing = new Set(await listDict('货物来源'));
+    let added = 0;
+    for (const [tableId, keys] of pairs) {
+      if (!tableId) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const rows = await lark.listRecords(tableId);
+      for (const r of rows) {
+        const f = r.fields || {};
+        for (const k of keys) {
+          const v = String(f[k] || '').trim();
+          if (!v) continue;
+          if ((k === '收货方' || k === '收货人') && !isWarehouseName(v)) continue;
+          if (existing.has(v)) continue;
+          // eslint-disable-next-line no-await-in-loop
+          await addDict('货物来源', v, actor || 'system');
+          existing.add(v);
+          added += 1;
+        }
+      }
+    }
+    whCache = { at: 0, set: null };
+    // 收集各出库表的用途，用于清理「销售出库」被误生成的下游入库以及阻止补生成
+    const outPurpose = new Map();
+    for (const key of OUTBOUND_KEYS) {
+      if (!TABLES[key]) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const rows = await lark.listRecords(TABLES[key]);
+      for (const r of rows) outPurpose.set(String(r.record_id), String((r.fields || {})['用途'] || '').trim());
+    }
+    // 清理历史错误：销售/生产出库曾自动生成的下游入库记录（仅清理带「自动入库（来源出库:id）」标记且来源用途=销售或生产的）
+    let removed = 0;
+    for (const tableId of [TABLES.supp_in, TABLES.shanghai_in, TABLES.bonded]) {
+      if (!tableId) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const inRows = await lark.listRecords(tableId);
+      for (const r of inRows) {
+        const m = String((r.fields || {})['备注'] || '').match(/自动入库（来源出库:([^）]+)）/);
+        if (!m) continue;
+        const p = outPurpose.get(String(m[1]));
+        if (p !== '销售' && p !== '生产') continue;
+        // eslint-disable-next-line no-await-in-loop
+        await lark.deleteRecord(tableId, r.record_id);
+        removed += 1;
+      }
+    }
+    const linked = [];
+    for (const key of OUTBOUND_KEYS) {
+      if (!TABLES[key]) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const rows = await lark.listRecords(TABLES[key]);
+      for (const r of rows) {
+        const f = r.fields || {};
+        if (!(Number(f['发货数量']) > 0)) continue;
+        const p = String(f['用途'] || '').trim();
+        if (p === '销售' || p === '生产') continue;
+        // 已有自动入库的跳过，避免重复
+        // eslint-disable-next-line no-await-in-loop
+        if (await findAutoInbound(r.record_id)) continue;
+        // eslint-disable-next-line no-await-in-loop
+        const res = await autoLinkInbound(key, f, r.record_id);
+        if (res) linked.push(`${key}:${r.record_id}→${res}`);
+      }
+    }
+    if (added || linked.length || removed) {
+      await audit(actor || 'system', 'repair_inbounds', 'system', `新增词条 ${added} 个，清理销售/生产误入库 ${removed} 条，补生成入库 ${linked.length} 条`);
+    }
+    return { added, removed, linked };
+  } catch (e) {
+    console.error('repairSourceDictAndInbounds failed:', e.message);
+    return { added: 0, removed: 0, linked: [], error: e.message };
+  }
+}
+// 存量修复：按统一换算规则重算各出入库表已存的「小计(kg)」（如 950g/瓶 过去按 950 计算，应为 0.95）
+async function repairSubtotals(actor) {
+  try {
+    const pairs = [
+      [TABLES.bonded, '到货数量'], [TABLES.shanghai_in, '到货数量'], [TABLES.supp_in, '到货数量'],
+      [TABLES.shanghai_out, '发货数量'], [TABLES.supp_out, '发货数量'], [TABLES.pickup, '发货数量'],
+    ];
+    let fixed = 0;
+    for (const [tableId, qtyField] of pairs) {
+      if (!tableId) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const rows = await lark.listRecords(tableId);
+      for (const r of rows) {
+        const f = r.fields || {};
+        const correct = calcSubtotal(f['产品规格'], Number(f[qtyField]) || 0);
+        const stored = Number(f['小计(kg)']) || 0;
+        if (Math.abs(correct - stored) < 0.0005) continue;
+        // eslint-disable-next-line no-await-in-loop
+        await lark.updateRecord(tableId, r.record_id, { '小计(kg)': correct });
+        fixed += 1;
+      }
+    }
+    if (fixed) await audit(actor || 'system', 'repair_subtotals', 'system', `按统一换算重算小计(kg) ${fixed} 条`);
+    return { fixed };
+  } catch (e) {
+    console.error('repairSubtotals failed:', e.message);
+    return { fixed: 0, error: e.message };
+  }
+}
+async function updateRow(key, recordId, fields, actor) {
+  // 出库：先留一份修改前的记录，用于把下游自动入库同步成新数据
+  let before = null;
+  if (OUTBOUND_KEYS.includes(key)) {
+    try {
+      const b = await lark.getRecord(TABLES[key], recordId);
+      before = (b && b.fields) || null;
+    } catch (e) { before = null; }
+  }
+  if (OUTBOUND_KEYS.includes(key) && fields && fields['生产单号'] !== undefined) await ensureOutboundOrderField(key);
+  // 编辑出库记录时若改了批次/数量/仓库/规格等，同样按实时库存校验（排除本条自身），防止改错批次或超扣造成账实不符
+  if (OUTBOUND_KEYS.includes(key) && before && fields) {
+    const stockFields = ['产品名称', '批次号', '仓库', '产品规格', '发货数量', '货柜号', '数量单位'];
+    const sv = (v) => (v == null ? '' : String(v));
+    const changed = stockFields.some((k) => fields[k] !== undefined && sv(fields[k]) !== sv(before[k]));
+    if (changed) await assertOutboundStock(key, [{ ...before, ...fields }], recordId);
+  }
+  await autoAddSourceDict(fields, actor);
+  const res = await lark.updateRecord(TABLES[key], recordId, fields);
+  await audit(actor, 'update', `${key}:${recordId}`, JSON.stringify(fields));
+  // 上游改了日期/数量/货柜等：同一条下游入库记录跟着改，不再新增记录
+  if (OUTBOUND_KEYS.includes(key)) {
+    try {
+      const cur = await lark.getRecord(TABLES[key], recordId);
+      const after = (cur && cur.fields) || fields;
+      await syncLinkedInbound(key, before, after, recordId);
+      await syncLinkedSales(key, recordId, after);
+    } catch (e) { console.error('sync inbound on update failed:', e.message); }
+  }
+  return res;
+}
+// 上游出库改了日期等：关联销售记录的「出库日期」跟着改（销售日期最终以出库日期为准）
+async function syncLinkedSales(key, srcId, after) {
+  if (!TABLES.sales || !OUTBOUND_KEYS.includes(key) || !after) return null;
+  const rows = await lark.listRecords(TABLES.sales);
+  const hit = rows.find((r) => String((r.fields || {})['来源记录ID'] || '') === String(srcId));
+  if (!hit) return null;
+  const patch = {};
+  const date = String(after['出库日期'] || '').slice(0, 10);
+  if (date && String(hit.fields['出库日期'] || '').slice(0, 10) !== date) patch['出库日期'] = date;
+  const warehouse = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : String(after['仓库'] || '').trim();
+  if (warehouse && String(hit.fields['仓库'] || '') !== warehouse) patch['仓库'] = warehouse;
+  if (!Object.keys(patch).length) return null;
+  try {
+    await lark.updateRecord(TABLES.sales, hit.record_id, patch);
+  } catch (e) {
+    console.error('sync linked sales failed:', e.message);
+    return null;
+  }
+  return patch;
+}
+async function deleteRow(key, recordId, actor) {
+  // 出库记录删除（取消出库申请）前先取原记录，用于定位关联生成的待处理发货需求
+  let before = null;
+  if (OUTBOUND_KEYS.includes(key)) {
+    try {
+      const b = await lark.getRecord(TABLES[key], recordId);
+      before = (b && b.fields) || null;
+    } catch (e) { before = null; }
+  }
+  const res = await lark.deleteRecord(TABLES[key], recordId);
+  await audit(actor, 'delete', `${key}:${recordId}`, '');
+  let cascade = { orderCanceled: null, shipCanceled: null, removedSales: 0 };
+  if (OUTBOUND_KEYS.includes(key) && before) {
+    try {
+      cascade = await cancelLinkedChain(recordId, before, actor);
+    } catch (e) { console.error('cascade cancel on delete failed:', e.message); }
+  }
+  return { ...res, ...cascade };
+}
+// 出库申请取消（删除）后的下游联动（统一入口）：
+// 销售出库会派生 订单(待处理发货需求) → 发货申请/发货记录(shipping) → 销售记录(sales)，
+// 上游取消后下游必须一并取消/清除，避免「上游已取消、下游仍计入发货历史/已发货统计/销量」。
+async function cancelLinkedChain(srcId, f, actor) {
+  const out = { orderCanceled: null, shipCanceled: null, removedSales: 0 };
+  if (String(f['用途'] || '').trim() !== '销售') return out;
+  const hit = await findLinkedOrder(srcId, f);
+  if (hit) {
+    if (String(hit.fields['状态'] || '') !== ORDER_CANCELED) {
+      await lark.updateRecord(TABLES.orders, hit.record_id, {
+        状态: ORDER_CANCELED,
+        处理人: String(actor || 'system'),
+        处理时间: nowISO(),
+        备注: '源出库申请已取消，自动取消',
+      });
+      await audit(actor, 'order_cancel', hit.fields['订单号'] || hit.record_id, '源出库申请已取消，自动取消');
+      out.orderCanceled = hit.record_id;
+    }
+    const shipNo = String(hit.fields['发货单号'] || '').trim();
+    if (shipNo) out.shipCanceled = await cancelShippingByNo(shipNo, actor, '源出库申请已取消，自动取消');
+  }
+  out.removedSales = await deleteSalesBySource(srcId, actor, '源出库申请已取消，自动清除销售记录');
+  return out;
+}
+// 定位由出库申请生成的订单：优先按订单「来源记录ID」精确匹配；
+// 历史订单（无来源记录ID）按 收货方/收货信息/产品/数量/单位 匹配，取提交时间最接近出库时间的一条；
+// 已确认/已发货的历史订单必须与出库创建时间相差 10 分钟内（自动生成时几乎同一时刻），避免误伤其他订单。
+async function findLinkedOrder(srcId, f) {
+  if (!TABLES.orders) return null;
+  const orders = await lark.listRecords(TABLES.orders);
+  const id = String(srcId || '');
+  const hit = orders.find((r) => id && String((r.fields || {})['来源记录ID'] || '') === id);
+  if (hit) return hit;
+  const company = String(f['收货方'] || f['收货人'] || '').trim();
+  const address = String(f['收货信息'] || '').trim();
+  const product = String(f['产品名称'] || '').trim();
+  const unit = String(f['数量单位'] || '').trim();
+  const qty = Number(f['发货数量']) || 0;
+  const ref = Date.parse(f['出库时间'] || f['创建时间'] || '') || 0;
+  const cands = orders.filter((r) => {
+    const o = r.fields || {};
+    if (String(o['来源记录ID'] || '').trim()) return false;
+    if (String(o['订单类型'] || '') === '样品') return false;
+    if (String(o['用途'] || '').trim() !== '销售') return false;
+    if (String(o['品牌公司'] || '').trim() !== company) return false;
+    if (String(o['收货地址'] || '').trim() !== address) return false;
+    if (String(o['产品名称'] || '').trim() !== product) return false;
+    if (String(o['单位'] || '').trim() !== unit) return false;
+    if ((Number(o['数量']) || 0) !== qty) return false;
+    const st = String(o['状态'] || '');
+    if (st === ORDER_CANCELED) return false;
+    if (st !== ORDER_PENDING && ref) {
+      const t = Date.parse(o['提交时间'] || '') || 0;
+      if (!t || Math.abs(t - ref) > 10 * 60 * 1000) return false;
+    }
+    return true;
+  });
+  if (!cands.length) return null;
+  cands.sort((a, b) => {
+    const ta = Date.parse(a.fields['提交时间'] || '') || 0;
+    const tb = Date.parse(b.fields['提交时间'] || '') || 0;
+    if (!ref) return ta - tb;
+    return Math.abs(ta - ref) - Math.abs(tb - ref);
+  });
+  return cands[0];
+}
+// 按发货单号取消发货申请/发货记录：发货历史记录、已发货订单统计、月度发货统计只认「已完成」，取消后不再计入
+async function cancelShippingByNo(shipNo, actor, reason) {
+  if (!TABLES.shipping || !shipNo) return null;
+  const ships = await lark.listRecords(TABLES.shipping);
+  const s = ships.find((r) => String((r.fields || {})['申请单号'] || '') === String(shipNo));
+  if (!s) return null;
+  if (String(s.fields['状态'] || '') === '已取消') return null;
+  await lark.updateRecord(TABLES.shipping, s.record_id, {
+    状态: '已取消',
+    处理人: String(actor || 'system'),
+    备注: reason,
+  });
+  await audit(actor, 'ship_cancel', shipNo, reason);
+  return s.record_id;
+}
+// 删除由出库申请自动生成的销售记录（按「来源记录ID」精确匹配；销售作废后不再计入销量统计）
+async function deleteSalesBySource(srcId, actor, reason) {
+  if (!TABLES.sales) return 0;
+  const id = String(srcId || '');
+  if (!id) return 0;
+  const rows = await lark.listRecords(TABLES.sales);
+  const hits = rows.filter((r) => String((r.fields || {})['来源记录ID'] || '') === id);
+  let n = 0;
+  for (const r of hits) {
+    // eslint-disable-next-line no-await-in-loop
+    await lark.deleteRecord(TABLES.sales, r.record_id);
+    // eslint-disable-next-line no-await-in-loop
+    await audit(actor, 'sales_del', `sales:${r.record_id}`, reason || `源出库申请 ${id} 已取消，自动清除销售记录`);
+    n += 1;
+  }
+  return n;
+}
+
+// ---------- 表格批量录入 / 数据重置 ----------
+// 类 Excel 网格批量新增：一次请求写入多行，避免逐条串行
+async function batchCreateRows(key, rows, actor) {
+  if (!TABLES[key]) throw new Error('数据表未配置');
+  const list = (rows || []).filter((f) => f && typeof f === 'object' && Object.keys(f).length);
+  if (!list.length) throw new Error('没有可提交的数据行');
+  if (list.length > 500) throw new Error('单次最多提交 500 行，请分批提交');
+  if (OUTBOUND_KEYS.includes(key) && list.some((f) => f['生产单号'] !== undefined)) await ensureOutboundOrderField(key);
+  // 出库提交前按统一批次规则校验库存：匹配不到或数量不足直接阻止，避免出现「出库了但库存没扣减」
+  await assertOutboundStock(key, list);
+  const createdRows = await lark.batchCreate(TABLES[key], list);
+  await audit(actor, 'batch_create', key, `表格批量新增 ${list.length} 条`);
+  let autoOut = 0, skipped = 0, sales = 0, prod = 0;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    const srcId = createdRows[i] ? createdRows[i].record_id : '';
+    // eslint-disable-next-line no-await-in-loop
+    await autoAddSourceDict(f, actor);
+    // eslint-disable-next-line no-await-in-loop
+    await autoLinkInbound(key, f, srcId);
+    // eslint-disable-next-line no-await-in-loop
+    const r = await autoLinkUpstream(key, f);
+    if (r && r.created) autoOut++;
+    if (r && r.skipped) skipped++;
+    // eslint-disable-next-line no-await-in-loop
+    const s = await createSalesFromOutbound(key, f, srcId);
+    if (s) sales++;
+    // 用途=生产：自动生成投料事项（指定生产单号时直接并入该生产单）
+    // eslint-disable-next-line no-await-in-loop
+    const p = await createProductionFromOutbound(key, f, srcId);
+    if (p) prod++;
+  }
+  return { created: list.length, autoOut, skipped, sales, prod };
+}
+
+// 清空整张业务表（返回清空条数）
+async function clearTable(key, actor) {
+  const rows = await listTable(key);
+  if (!rows.length) return 0;
+  await lark.batchDelete(TABLES[key], rows.map((r) => r.record_id));
+  await audit(actor, 'clear', key, `清空 ${rows.length} 条`);
+  return rows.length;
+}
+
+// 一键清空全部业务数据：库存明细 + 订单 + 发货/发样记录
+// 用户账号、权限、操作日志、通知不在此列，避免把系统配置一起清掉
+const BUSINESS_TABLES = ['bonded', 'shanghai_in', 'shanghai_out', 'supp_in', 'supp_out', 'pickup', 'orders', 'shipping'];
+let whCache = { at: 0, set: null };
+async function clearBusinessData(actor) {
+  const tables = {};
+  for (const key of BUSINESS_TABLES) {
+    // eslint-disable-next-line no-await-in-loop
+    tables[key] = await clearTable(key, actor);
+  }
+  const total = Object.values(tables).reduce((s, n) => s + n, 0);
+  return { tables, total };
+}
+
+// ---------- 用户与鉴权 ----------
+async function findUser(username) {
+  const rows = await lark.listRecords(TABLES.users);
+  return rows.find((r) => r.fields['用户名'] === username);
+}
+async function getAuthByUsername(username) {
+  const u = await findUser(username);
+  if (!u) return null;
+  return {
+    record_id: u.record_id,
+    username: u.fields['用户名'],
+    role: u.fields['角色'],
+    display_name: u.fields['显示名'] || u.fields['用户名'],
+    perms: getPerms(u),
+    is_super: isSuperUser(u),
+  };
+}
+
+async function seedUsers() {
+  const rows = await lark.listRecords(TABLES.users);
+  if (rows.length > 0) return;
+  // 首次初始化账号的默认密码：仅占位，真实密码必须通过环境变量 ADMIN_PWD / BONDED_PWD 下发
+  const adminPwd = process.env.ADMIN_PWD || 'ChangeMe@123';
+  const bondedPwd = process.env.BONDED_PWD || 'ChangeMe@123';
+  await lark.createRecord(TABLES.users, {
+    用户名: SUPER_USERNAME,
+    密码哈希: hashPassword(adminPwd),
+    角色: 'admin',
+    显示名: SUPER_USERNAME,
+    是否超管: '是',
+  });
+  await lark.createRecord(TABLES.users, {
+    用户名: 'bonded',
+    密码哈希: hashPassword(bondedPwd),
+    角色: 'bonded',
+    显示名: '保税仓管理员',
+  });
+  await audit('system', 'seed', 'users', '初始化账号 傅小渝(超管) / bonded');
+}
+
+async function changePassword(username, oldPwd, newPwd, actor) {
+  const user = await findUser(username);
+  if (!user) throw new Error('用户不存在');
+  if (actor && (actor.is_super || (actor.perms || []).includes('user_admin'))) {
+    // 管理员可直接改任意账号密码
+  } else if (actor && actor.username === username) {
+    if (!oldPwd || !verifyPassword(oldPwd, user.fields['密码哈希'])) {
+      throw new Error('原密码不正确');
+    }
+  } else {
+    throw new Error('无权修改该账号密码');
+  }
+  if (!newPwd || newPwd.length < 6) throw new Error('新密码至少 6 位');
+  await lark.updateRecord(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
+  await audit(actor ? actor.username : 'system', 'change_password', username, '');
+}
+
+// ---------- 用户管理 / 权限管理 ----------
+async function listUsers() {
+  const rows = await lark.listRecords(TABLES.users);
+  return rows.map((r) => ({
+    record_id: r.record_id,
+    fields: {
+      用户名: r.fields['用户名'],
+      显示名: r.fields['显示名'],
+      角色: r.fields['角色'],
+      邮箱: r.fields['邮箱'] || '',
+    },
+    perms: getPerms(r),
+    is_super: isSuperUser(r),
+  }));
+}
+
+async function createUser(payload, actor) {
+  const username = String(payload['用户名'] || '').trim();
+  const displayName = String(payload['显示名'] || username).trim();
+  let role = String(payload['角色'] || '').trim();
+  const email = String(payload['邮箱'] || '').trim();
+  const pwd = String(payload['密码'] || '');
+  if (!username) throw new Error('请填写用户名');
+  if (!['admin', 'bonded'].includes(role)) role = 'bonded';
+  if (!pwd || pwd.length < 6) throw new Error('密码至少 6 位');
+  const users = await lark.listRecords(TABLES.users);
+  if (users.some((r) => r.fields['用户名'] === username)) throw new Error('用户名已存在');
+  const rec = await lark.createRecord(TABLES.users, {
+    用户名: username,
+    密码哈希: hashPassword(pwd),
+    角色: role,
+    显示名: displayName,
+    邮箱: email,
+  });
+  await audit(actor ? actor.username : 'system', 'create_user', username, `角色=${role}`);
+  return rec;
+}
+
+async function updateUser(recordId, payload, actor) {
+  const users = await lark.listRecords(TABLES.users);
+  const rec = users.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('用户不存在');
+  const superTarget = isSuperUser(rec);
+  const fields = {};
+  if (payload['用户名'] !== undefined) {
+    if (superTarget) throw new Error('不能修改超级管理员的用户名');
+    const u = String(payload['用户名']).trim();
+    if (!u) throw new Error('用户名不能为空');
+    if (users.some((r) => r.record_id !== recordId && r.fields['用户名'] === u)) throw new Error('用户名已存在');
+    fields['用户名'] = u;
+  }
+  if (payload['显示名'] !== undefined) fields['显示名'] = String(payload['显示名']).trim();
+  if (payload['角色'] !== undefined) {
+    if (superTarget) throw new Error('不能修改超级管理员的角色');
+    const r = String(payload['角色']).trim();
+    if (!['admin', 'bonded'].includes(r)) throw new Error('角色非法');
+    fields['角色'] = r;
+  }
+  if (payload['邮箱'] !== undefined) fields['邮箱'] = String(payload['邮箱']).trim();
+  if (payload['密码'] !== undefined && payload['密码'] !== '') {
+    const p = String(payload['密码']);
+    if (p.length < 6) throw new Error('新密码至少 6 位');
+    fields['密码哈希'] = hashPassword(p);
+  }
+  if (Object.keys(fields).length === 0) return { ok: true, unchanged: true };
+  await lark.updateRecord(TABLES.users, recordId, fields);
+  await audit(actor ? actor.username : 'system', 'update_user', rec.fields['用户名'], JSON.stringify(Object.keys(fields)));
+  return { ok: true };
+}
+
+async function updateUserPerms(recordId, perms, actor) {
+  const users = await lark.listRecords(TABLES.users);
+  const rec = users.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('用户不存在');
+  if (isSuperUser(rec)) throw new Error('超级管理员拥有全部权限，无需修改');
+  if (!Array.isArray(perms)) throw new Error('权限格式错误');
+  const clean = perms.filter((k) => ALL_PERM_KEYS.includes(k));
+  await lark.updateRecord(TABLES.users, recordId, { 权限: JSON.stringify(clean) });
+  await audit(actor ? actor.username : 'system', 'update_perms', rec.fields['用户名'], clean.join(','));
+  return { ok: true, perms: clean };
+}
+
+async function deleteUser(recordId, actor) {
+  const users = await lark.listRecords(TABLES.users);
+  const rec = users.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('用户不存在');
+  if (isSuperUser(rec)) throw new Error('不能删除超级管理员');
+  if (actor && rec.fields['用户名'] === actor.username) throw new Error('不能删除当前登录账号');
+  await lark.deleteRecord(TABLES.users, recordId);
+  await audit(actor ? actor.username : 'system', 'delete_user', rec.fields['用户名'], '');
+  return { ok: true };
+}
+
+// ---------- 注册审批 ----------
+async function listRegistrations() {
+  const rows = await lark.listRecords(TABLES.registrations);
+  return stripHash(rows, '密码哈希');
+}
+async function createRegistration(payload) {
+  const unit = String(payload['操作单位'] || '').trim();
+  const name = String(payload['操作人姓名'] || '').trim();
+  const phone = String(payload['联系电话'] || '').trim();
+  const email = String(payload['邮箱'] || '').trim();
+  const pwd = String(payload['密码'] || '');
+  const affiliation = String(payload['归属'] || '').trim();
+  if (!unit) throw new Error('请填写操作单位');
+  if (!name) throw new Error('请填写操作人姓名');
+  if (!phone) throw new Error('请填写联系电话');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('请填写正确的邮箱（用于找回密码）');
+  if (!pwd || pwd.length < 6) throw new Error('登录密码至少 6 位');
+  const role = mapRole(affiliation);
+  if (!role) throw new Error('归属只能是「氧芙森林内部管理员」或「合作商操作员」');
+
+  const users = await lark.listRecords(TABLES.users);
+  if (users.some((r) => r.fields['用户名'] === phone)) throw new Error('该联系电话已注册为账号，请直接登录或更换号码');
+  const regs = await lark.listRecords(TABLES.registrations);
+  if (regs.some((r) => r.fields['联系电话'] === phone && r.fields['状态'] !== '已拒绝')) {
+    throw new Error('该联系电话已有申请在处理中，请等待管理员审批');
+  }
+  const rec = await lark.createRecord(TABLES.registrations, {
+    操作单位: unit,
+    操作人姓名: name,
+    联系电话: phone,
+    邮箱: email,
+    密码哈希: hashPassword(pwd),
+    归属: affiliation,
+    状态: '待审批',
+    申请时间: nowISO(),
+  });
+  return { record_id: rec.record_id, 状态: '待审批', 联系电话: phone };
+}
+async function approveRegistration(recordId, approver) {
+  const rows = await lark.listRecords(TABLES.registrations);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('申请记录不存在');
+  if (rec.fields['状态'] !== '待审批') throw new Error('该申请已处理，无法重复审批');
+  const phone = rec.fields['联系电话'];
+  const name = rec.fields['操作人姓名'] || phone;
+  const role = mapRole(rec.fields['归属']);
+  if (!role) throw new Error('归属信息无效，无法通过');
+  const users = await lark.listRecords(TABLES.users);
+  if (users.some((r) => r.fields['用户名'] === phone)) throw new Error('该联系电话已存在账号，无法通过');
+  await lark.createRecord(TABLES.users, {
+    用户名: phone,
+    密码哈希: rec.fields['密码哈希'],
+    角色: role,
+    显示名: name,
+    邮箱: rec.fields['邮箱'] || '',
+  });
+  const who = approver ? approver.display_name || approver.username : 'admin';
+  await lark.updateRecord(TABLES.registrations, recordId, { 状态: '已通过', 审批人: who, 审批时间: nowISO() });
+  await audit(approver ? approver.username : 'system', 'approve_registration', phone, `归属=${rec.fields['归属']}`);
+  return { ok: true, username: phone, role, display_name: name };
+}
+async function rejectRegistration(recordId, approver, note) {
+  const rows = await lark.listRecords(TABLES.registrations);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('申请记录不存在');
+  if (rec.fields['状态'] !== '待审批') throw new Error('该申请已处理，无法重复审批');
+  const who = approver ? approver.display_name || approver.username : 'admin';
+  await lark.updateRecord(TABLES.registrations, recordId, { 状态: '已拒绝', 审批人: who, 审批时间: nowISO(), 备注: note || '' });
+  await audit(approver ? approver.username : 'system', 'reject_registration', rec.fields['联系电话'] || recordId, note || '');
+  return { ok: true };
+}
+
+// ---------- 忘记密码（邮箱验证码） ----------
+function findUserByAccount(users, account) {
+  return users.find((r) => r.fields['用户名'] === account || (r.fields['邮箱'] && r.fields['邮箱'] === account));
+}
+async function requestPasswordReset(payload) {
+  const account = String(payload.account || '').trim();
+  if (!account) throw new Error('请输入用户名或邮箱');
+  const users = await lark.listRecords(TABLES.users);
+  const user = findUserByAccount(users, account);
+  if (!user) return { ok: true, hint: '若账号存在，验证码已发送至其绑定邮箱' };
+  const email = user.fields['邮箱'];
+  if (!email) throw new Error('该账号未绑定邮箱，请联系管理员重置密码');
+  const username = user.fields['用户名'];
+
+  // 限流：60 秒内只能发一次
+  const codes = await lark.listRecords(TABLES.reset_codes);
+  const now = Date.now();
+  const recent = codes.find((c) => c.fields['账号'] === username && now - new Date(c.fields['创建时间']).getTime() < 60000);
+  if (recent) throw new Error('验证码已发送，请 1 分钟后再试');
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const expire = new Date(now + 10 * 60000).toISOString();
+  await lark.createRecord(TABLES.reset_codes, {
+    账号: username,
+    邮箱: email,
+    验证码: code,
+    过期时间: expire,
+    已使用: '否',
+    创建时间: new Date(now).toISOString(),
+  });
+  await smtp.sendViaEnv({
+    to: email,
+    subject: '【氧芙森林】密码找回验证码',
+    text: `您正在找回氧芙森林工作台账号（${username}）的密码。\n\n验证码：${code}\n\n验证码 10 分钟内有效，请勿泄露给他人。如非本人操作，请忽略本邮件。`,
+  });
+  await audit(username, 'request_reset', username, '发送找回验证码');
+  return { ok: true, hint: '验证码已发送至绑定邮箱，10 分钟内有效' };
+}
+async function confirmPasswordReset(payload) {
+  const account = String(payload.account || '').trim();
+  const code = String(payload.code || '').trim();
+  const newPwd = String(payload.new_password || '');
+  if (!account || !code) throw new Error('请输入账号和验证码');
+  if (!newPwd || newPwd.length < 6) throw new Error('新密码至少 6 位');
+  const users = await lark.listRecords(TABLES.users);
+  const user = findUserByAccount(users, account);
+  if (!user) throw new Error('账号不存在');
+  const username = user.fields['用户名'];
+  const codes = await lark.listRecords(TABLES.reset_codes);
+  const now = Date.now();
+  const valid = codes
+    .filter((c) => c.fields['账号'] === username && c.fields['已使用'] !== '是' && new Date(c.fields['过期时间']).getTime() > now)
+    .sort((a, b) => new Date(b.fields['创建时间']) - new Date(a.fields['创建时间']))[0];
+  if (!valid || valid.fields['验证码'] !== code) throw new Error('验证码错误或已过期');
+  await lark.updateRecord(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
+  await lark.updateRecord(TABLES.reset_codes, valid.record_id, { 已使用: '是' });
+  await audit(username, 'reset_password', username, '通过邮箱验证码重置密码');
+  return { ok: true, username };
+}
+
+// ---------- 通知 ----------
+async function createNotification(username, payload) {
+  return lark.createRecord(TABLES.notifications, {
+    接收人: username,
+    类型: payload['类型'] || '通用',
+    标题: payload['标题'] || '',
+    内容: payload['内容'] || '',
+    关联单号: payload['关联单号'] || '',
+    关联记录ID: payload['关联记录ID'] || '',
+    已读: '否',
+    创建时间: nowISO(),
+  });
+}
+async function notifyUsersWithPerm(permKey, payload) {
+  const users = await lark.listRecords(TABLES.users);
+  const targets = users.filter((u) => getPerms(u).includes(permKey));
+  if (!targets.length) return;
+  const now = nowISO();
+  // 一次批量写入替代逐个用户串行创建，减少飞书往返次数
+  await lark.batchCreate(TABLES.notifications, targets.map((u) => ({
+    接收人: u.fields['用户名'],
+    类型: payload['类型'] || '通用',
+    标题: payload['标题'] || '',
+    内容: payload['内容'] || '',
+    关联单号: payload['关联单号'] || '',
+    关联记录ID: payload['关联记录ID'] || '',
+    已读: '否',
+    创建时间: now,
+  })));
+}
+async function listNotifications(actor) {
+  const rows = await lark.listRecords(TABLES.notifications);
+  return rows
+    .filter((r) => r.fields['接收人'] === actor.username)
+    .sort((a, b) => String(b.fields['创建时间']).localeCompare(String(a.fields['创建时间'])));
+}
+async function markNotificationRead(actor, recordId) {
+  const rec = await lark.getRecord(TABLES.notifications, recordId);
+  if (!rec || rec.fields['接收人'] !== actor.username) throw new Error('通知不存在');
+  await lark.updateRecord(TABLES.notifications, recordId, { 已读: '是' });
+  return { ok: true };
+}
+function notificationCategory(rec) {
+  const type = rec.fields['类型'] || '';
+  const title = rec.fields['标题'] || '';
+  if (type === '发样申请' || (type === '客户订单' && title.includes('新样品订单'))) return 'sample';
+  if (type === '发货申请' || (type === '客户订单' && title.includes('新采购订单'))) return 'shipping';
+  return '';
+}
+async function clearNotifications(actor, category) {
+  if (category && category !== 'sample' && category !== 'shipping') throw new Error('通知分类不正确');
+  const rows = await listNotifications(actor);
+  const targets = category ? rows.filter((r) => notificationCategory(r) === category) : rows;
+  if (targets.length) {
+    // 批量删除：不再按条串行请求
+    await lark.batchDelete(TABLES.notifications, targets.map((r) => r.record_id));
+  }
+  await audit(actor.username, 'notifications_clear', category || 'all', `清空 ${targets.length} 条通知`);
+  return { ok: true, count: targets.length };
+}
+
+// ---------- 库存扣减（供发货） ----------
+// 保税仓发货不再改动入库记录，改为写一条出库记录（库存由出入库记录实时相减得出）
+async function deductBonded(productName, qty, info) {
+  const stock = await getBondedStock();
+  const items = stock
+    .filter((x) => x.fields['产品名称'] === productName && x.qty > 0)
+    .sort((a, b) => a.ts - b.ts);
+  const total = round3(items.reduce((s, x) => s + x.qty, 0));
+  if (total < qty) throw new Error(`保税仓「${productName}」库存不足（现存 ${total}，需 ${qty}）`);
+  let remaining = qty;
+  for (const x of items) {
+    if (remaining <= 0) break;
+    const take = Math.min(x.qty, remaining);
+    const f = x.fields;
+    // eslint-disable-next-line no-await-in-loop
+    await lark.createRecord(TABLES.pickup, {
+      产品名称: f['产品名称'] || '',
+      货物来源: f['货物来源'] || '',
+      货柜号: f['货柜号'] || '',
+      批次号: f['批次号'] || '',
+      产品规格: f['产品规格'] || '',
+      规格单位: f['规格单位'] || '',
+      数量单位: f['数量单位'] || '',
+      '小计(kg)': calcSubtotal(f['产品规格'], take),
+      发货数量: take,
+      收货方: (info && info['客户名称']) || '',
+      用途: (info && info['用途']) || '',
+      收货信息: (info && info['收货信息']) || '',
+      备注: '发货扣减',
+      出库日期: todayStr(),
+      出库时间: nowISO(),
+      操作人: 'system',
+    });
+    remaining -= take;
+  }
+  return { warehouse: '保税仓', deducted: qty };
+}
+async function shanghaiAvailable(rows_in, rows_out, productName) {
+  const inn = rows_in.filter((r) => r.fields['产品名称'] === productName).reduce((s, r) => s + (Number(r.fields['到货数量']) || 0), 0);
+  const out = rows_out.filter((r) => r.fields['产品名称'] === productName).reduce((s, r) => s + (Number(r.fields['发货数量']) || 0), 0);
+  return inn - out;
+}
+async function deductShanghai(productName, qty, info) {
+  const rows_in = await lark.listRecords(TABLES.shanghai_in);
+  const rows_out = await lark.listRecords(TABLES.shanghai_out);
+  const avail = await shanghaiAvailable(rows_in, rows_out, productName);
+  if (avail < qty) throw new Error(`上海仓「${productName}」库存不足（现存 ${avail}，需 ${qty}）`);
+  await lark.createRecord(TABLES.shanghai_out, {
+    产品名称: productName,
+    批次号: '',
+    出库日期: todayStr(),
+    产品规格: info.单位 || '',
+    发货数量: qty,
+    用途: info.用途 || '',
+    收货人: info.客户名称 || '',
+    收货信息: info.收货信息 || '',
+    出库时间: nowISO(),
+  });
+  return { warehouse: '上海仓库', deducted: qty };
+}
+
+// 发货对应的销售记录（「用途=销售」的出库会自动生成，带来源记录ID）
+// 存在即说明该批货在录入出库记录时已经扣减过库存，发货环节不能再扣一次
+async function findSalesForShip(product, qty, unit) {
+  if (!TABLES.sales) return null;
+  const key = (n, q, u) => `${String(n || '').trim()}|${Number(q) || 0}|${String(u || '').trim()}`;
+  const k = key(product, qty, unit);
+  const rows = await lark.listRecords(TABLES.sales);
+  return rows.find((r) => key(r.fields['采购产品名称'], r.fields['采购数量'], r.fields['数量单位']) === k
+    && String(r.fields['来源记录ID'] || '').trim()) || null;
+}
+
+// ---------- 发货申请 / 处理 ----------
+// 发货表扩展字段：运费金额（发样/发货处理后统计样品运费）；首次使用时自动补进表结构（幂等）
+let shipFieldsPromise = null;
+function ensureShippingFields() {
+  if (!TABLES.shipping) return Promise.resolve();
+  if (!shipFieldsPromise) {
+    shipFieldsPromise = (async () => {
+      const existing = new Set(await lark.listFields(TABLES.shipping));
+      if (!existing.has('运费金额')) await lark.createField(TABLES.shipping, '运费金额', 2);
+    })().catch((e) => {
+      shipFieldsPromise = null;
+      console.error('ensure 运费金额 field failed:', e.message);
+    });
+  }
+  return shipFieldsPromise;
+}
+async function createShipRequest(actor, payload) {
+  const product = String(payload['产品名称'] || '').trim();
+  const qty = Number(payload['数量']);
+  const unit = String(payload['单位'] || '').trim();
+  const customer = String(payload['客户名称'] || '').trim();
+  const purpose = String(payload['用途'] || '').trim();
+  const receive = String(payload['收货信息'] || '').trim();
+  // 申请类型：发样 / 采购发货 / 手动（默认手动）。用于区分发样明细与统计，发样不扣主库存。
+  const applyType = String(payload['申请类型'] || '手动').trim() || '手动';
+  if (!product) throw new Error('请选择产品名称');
+  if (!qty || qty <= 0) throw new Error('数量必须大于 0');
+  if (!unit) throw new Error('请填写单位');
+  if (!customer) throw new Error('请填写客户名称');
+  if (!purpose) throw new Error('请填写用途');
+  if (!receive) throw new Error('请填写收货信息');
+  const orderNo = 'FH' + Date.now();
+  const rec = await lark.createRecord(TABLES.shipping, {
+    申请单号: orderNo,
+    产品名称: product,
+    数量: qty,
+    单位: unit,
+    客户名称: customer,
+    用途: purpose,
+    收货信息: receive,
+    申请人: actor.username,
+    申请时间: nowISO(),
+    状态: '待处理',
+    申请类型: applyType,
+  });
+  const isSample = applyType === '发样';
+  await notifyUsersWithPerm('ship_handle', {
+    类型: isSample ? '发样申请' : '发货申请',
+    标题: `${isSample ? '新发样申请' : '新发货申请'} ${orderNo}`,
+    内容: `${actor.display_name} ${isSample ? '申请发样' : '申请发货'}：${product} ${qty}${unit}，客户：${customer}。请及时处理。`,
+    关联单号: orderNo,
+    关联记录ID: rec.record_id,
+  });
+  await audit(actor.username, 'ship_apply', orderNo, `${product} ${qty}${unit}（${applyType}）`);
+  return { ok: true, record_id: rec.record_id, 申请单号: orderNo, record: rec };
+}
+
+async function listShipRequests(actor) {
+  const rows = await lark.listRecords(TABLES.shipping);
+  const canHandle = actor.is_super || actor.perms.includes('ship_handle');
+  const list = canHandle ? rows : rows.filter((r) => r.fields['申请人'] === actor.username);
+  return list.sort((a, b) => String(b.fields['申请时间']).localeCompare(String(a.fields['申请时间'])));
+}
+
+async function handleShipRequest(actor, recordId, payload, ctx) {
+  // 按记录 ID 直读；调用方持有完整记录时直接复用，避免重复查询
+  const pre = ctx && ctx.shipRecord;
+  const usable = pre && pre.fields && pre.fields['申请单号']
+    && pre.fields['产品名称'] && pre.fields['数量'] !== undefined;
+  const rec = usable ? pre : await lark.getRecord(TABLES.shipping, recordId);
+  if (!rec) throw new Error('发货申请不存在');
+  if (rec.fields['状态'] === '已完成') throw new Error('该申请已完成发货');
+  const method = String(payload['处理方式'] || '').trim();
+  const carrier = String(payload['承运公司'] || '').trim();
+  const origin = String(payload['发出地点'] || '').trim();
+  const tracking = String(payload['运单号'] || '').trim();
+  const note = String(payload['备注'] || '').trim();
+  // 信息可先留空提交：缺口由前端红字标注（「待完善」），之后在发货历史记录里补充填写，故此处不做必填校验
+
+  const f = rec.fields;
+  let qty = Number(f['数量']);
+  let product = f['产品名称'];
+  let unitNow = String(f['单位'] || '');
+  let customerNow = String(f['客户名称'] || '');
+  const isSample = f['申请类型'] === '发样';
+  // 发样：手动填写客户、收货信息与实际发出的样品（不涉及库存，可安全覆盖）；
+  // 采购发货的客户/产品/数量来自订单与销售记录，不允许在此改动，避免与库存扣减脱节
+  let samplePatch = null;
+  if (isSample) {
+    samplePatch = {};
+    const pProd = String(payload['产品名称'] || '').trim();
+    const pQty = Number(payload['数量']);
+    const pUnit = String(payload['单位'] || '').trim();
+    const pCust = String(payload['客户名称'] || '').trim();
+    const pRecv = String(payload['收货信息'] || '').trim();
+    if (pProd) { samplePatch['产品名称'] = pProd; product = pProd; }
+    if (pQty > 0) { samplePatch['数量'] = pQty; qty = pQty; }
+    if (pUnit) { samplePatch['单位'] = pUnit; unitNow = pUnit; }
+    if (pCust) { samplePatch['客户名称'] = pCust; customerNow = pCust; }
+    if (pRecv) samplePatch['收货信息'] = pRecv;
+  }
+  // 运费金额（选填）：发样/发货处理后计入样品运费统计
+  if (payload['运费金额'] !== undefined && String(payload['运费金额']).trim() !== '') {
+    const fr = Number(payload['运费金额']);
+    if (Number.isFinite(fr) && fr >= 0) {
+      await ensureShippingFields();
+      if (!samplePatch) samplePatch = {};
+      samplePatch['运费金额'] = Math.round(fr * 100) / 100;
+    }
+  }
+  // 上游订单已取消时禁止继续发货（防止上游取消后下游仍生成发货/销售记录）
+  let linked = (ctx && ctx.orderRecord) || null;
+  if (!linked) {
+    const orders = await lark.listRecords(TABLES.orders);
+    linked = orders.find((o) => o.fields['发货单号'] === f['申请单号']) || null;
+  }
+  if (linked && String(linked.fields['状态'] || '') === ORDER_CANCELED) throw new Error('该订单已取消，无法发货');
+  // 样品发出不扣减主库存（不进入保税/上海仓的库存记录与汇总统计），仅在发样历史记录中单独记录统计
+  if (!isSample) {
+    // 销售出库（用途=销售）在录入出库记录时已扣减库存，并自动生成销售记录；
+    // 这类订单发货只是物流动作，不再二次扣减，发出地点可取任意仓库（如 百利佳仓库）
+    const linkedSales = await findSalesForShip(product, qty, f['单位']);
+    if (linkedSales) {
+      // 已在出库时扣减，跳过库存扣减
+    } else if (origin === '保税仓') {
+      await deductBonded(product, qty, { 客户名称: f['客户名称'], 用途: f['用途'], 收货信息: f['收货信息'] });
+    } else if (origin === '上海仓库' || origin === '上海仓') {
+      await deductShanghai(product, qty, { 单位: f['单位'], 用途: f['用途'], 客户名称: f['客户名称'], 收货信息: f['收货信息'] });
+    } else if (!origin) {
+      throw new Error('该订单没有对应的销售出库记录，须填写发出地点后才能扣减库存');
+    } else {
+      throw new Error(`发出地点「${origin}」暂未接入库存扣减，请联系管理员`);
+    }
+  }
+
+  await lark.updateRecord(TABLES.shipping, recordId, {
+    状态: '已完成',
+    处理人: actor.username,
+    处理方式: method,
+    承运公司: carrier,
+    发出地点: origin,
+    运单号: tracking,
+    备注: note,
+    完成时间: nowISO(),
+    ...(samplePatch || {}),
+  });
+  // 客户订单状态与完成通知互不依赖，并行写入减少一次串行往返
+  const orderUpdateTask = (linked && linked.fields['状态'] !== ORDER_SHIPPED)
+    ? lark.updateRecord(TABLES.orders, linked.record_id, {
+      状态: ORDER_SHIPPED,
+      处理人: actor.display_name,
+      处理时间: nowISO(),
+    })
+    : Promise.resolve();
+  const notifyTask = createNotification(f['申请人'], {
+    类型: isSample ? '发样完成' : '发货完成',
+    标题: `${isSample ? '发样已完成' : '发货已完成'} ${f['申请单号']}`,
+    内容: `您的${isSample ? '发样' : '发货'}申请 ${f['申请单号']}（${product} ${qty}${unitNow}）已由 ${actor.display_name} 完成${isSample ? '发样' : '发货'}。承运：${carrier}，运单号：${tracking}，发出地点：${origin}。${isSample && customerNow ? `收件人：${customerNow}。` : ''}`,
+    关联单号: f['申请单号'],
+    关联记录ID: recordId,
+  });
+  await Promise.all([orderUpdateTask, notifyTask]);
+  // 微信订阅通知：取关联客户订单的 openid 推送给客户。
+  // 未配置模板/无 openid/发送失败均静默跳过，不阻断发货主流程。
+  try {
+    if (linked) {
+      await wx.notifyShipDone(linked.fields, {
+        申请单号: f['申请单号'],
+        承运公司: carrier,
+        运单号: tracking,
+        发出地点: origin,
+        完成时间: nowISO(),
+      });
+    }
+  } catch (e) { /* 微信通知失败不阻断发货主流程 */ }
+  await audit(actor.username, 'ship_done', f['申请单号'], `${product} ${qty} 从${origin}发出，运单 ${tracking}`);
+  // 直接处理发货申请（非订单入口）且请求带了销售信息时，同样保存到关联销售记录（发样不涉及销售记录）
+  if (!(ctx && ctx.orderRecord) && linked && !isSample && String(linked.fields['订单类型'] || '') !== '样品') {
+    try {
+      await applySalesFromPayload(linked.fields, payload, actor.username);
+    } catch (e) { console.error('apply sales on ship failed:', e.message); }
+  }
+  return { ok: true };
+}
+
+// 已发货记录的物流信息补充 / 修改（承运公司、发出地点、运单号等可后续补填）
+async function updateShipFields(actor, recordId, body) {
+  const rec = await lark.getRecord(TABLES.shipping, recordId);
+  if (!rec) throw new Error('发货记录不存在');
+  const f = {};
+  for (const k of ['处理方式', '承运公司', '发出地点', '运单号', '备注']) {
+    if (body[k] !== undefined) f[k] = String(body[k] || '').trim();
+  }
+  // 发样记录：允许补填 / 修改客户、收货信息与实际发出的样品（采购发货的客户与数量来自订单，不在此改动）
+  if (rec.fields['申请类型'] === '发样') {
+    for (const k of ['客户名称', '收货信息', '产品名称', '单位']) {
+      if (body[k] !== undefined) f[k] = String(body[k] || '').trim();
+    }
+    if (body['数量'] !== undefined && Number(body['数量']) > 0) f['数量'] = Number(body['数量']);
+  }
+  // 运费金额（选填）：写入后自动计入样品运费统计
+  if (body['运费金额'] !== undefined && String(body['运费金额']).trim() !== '') {
+    const fr = Number(body['运费金额']);
+    if (Number.isFinite(fr) && fr >= 0) {
+      await ensureShippingFields();
+      f['运费金额'] = Math.round(fr * 100) / 100;
+    }
+  }
+  if (!Object.keys(f).length) throw new Error('没有需要更新的内容');
+  await lark.updateRecord(TABLES.shipping, recordId, f);
+  await audit(actor.username, 'ship_edit', rec.fields['申请单号'] || recordId, JSON.stringify(f));
+  return { ok: true, fields: f };
+}
+
+// ---------- 汇总统计（实时计算） ----------
+// 保留 3 位小数，避免浮点累加误差
+function round3(n) {
+  return Math.round((Number(n) || 0) * 1000) / 1000;
+}
+
+async function getStats() {
+  const [bonded, rows_in, rows_out, rows_pick] = await Promise.all([
+    lark.listRecords(TABLES.bonded),
+    lark.listRecords(TABLES.shanghai_in),
+    lark.listRecords(TABLES.shanghai_out),
+    lark.listRecords(TABLES.pickup),
+  ]);
+  const map = {};
+  function ensure(name) {
+    if (!map[name]) map[name] = { 产品名称: name, 保税仓现存: 0, 上海仓入库: 0, 上海仓出库: 0, 上海仓现存: 0, 合计现存: 0, 保税仓现存kg: 0, 上海仓入库kg: 0, 上海仓出库kg: 0, 上海仓现存kg: 0, 合计现存kg: 0 };
+    return map[name];
+  }
+  for (const r of bonded) {
+    const name = r.fields['产品名称'];
+    if (!name) continue;
+    const qty = Number(r.fields['到货数量']) || 0;
+    const it = ensure(name);
+    it.保税仓现存 += qty;
+    it.保税仓现存kg += calcSubtotal(r.fields['产品规格'], qty);
+  }
+  // 保税仓出库：按出库记录做减法（出库名称写法不同时按批次归回入库产品）
+  const pickName = makeProductNameResolver(bonded, false);
+  for (const r of rows_pick) {
+    const name = pickName(r.fields);
+    if (!name) continue;
+    const qty = Number(r.fields['发货数量']) || 0;
+    const it = ensure(name);
+    it.保税仓现存 -= qty;
+    it.保税仓现存kg -= calcSubtotal(r.fields['产品规格'], qty);
+  }
+  for (const r of rows_in) {
+    const name = r.fields['产品名称'];
+    if (!name) continue;
+    const qty = Number(r.fields['到货数量']) || 0;
+    const it = ensure(name);
+    it.上海仓入库 += qty;
+    it.上海仓入库kg += calcSubtotal(r.fields['产品规格'], qty);
+  }
+  const sOutName = makeProductNameResolver(rows_in, false);
+  for (const r of rows_out) {
+    const name = sOutName(r.fields);
+    if (!name) continue;
+    const qty = Number(r.fields['发货数量']) || 0;
+    const it = ensure(name);
+    it.上海仓出库 += qty;
+    it.上海仓出库kg += calcSubtotal(r.fields['产品规格'], qty);
+  }
+  const list = Object.values(map);
+  for (const it of list) {
+    // 消除浮点累加误差（如 95.89999999999999）；已出库清空或超出的负数一律视为 0（不展示负库存）
+    it.保税仓现存 = Math.max(0, round3(it.保税仓现存));
+    it.上海仓入库 = round3(it.上海仓入库);
+    it.上海仓出库 = round3(it.上海仓出库);
+    it.上海仓现存 = Math.max(0, round3(it.上海仓入库 - it.上海仓出库));
+    it.合计现存 = round3(it.保税仓现存 + it.上海仓现存);
+    it.保税仓现存kg = Math.max(0, round3(it.保税仓现存kg));
+    it.上海仓入库kg = round3(it.上海仓入库kg);
+    it.上海仓出库kg = round3(it.上海仓出库kg);
+    it.上海仓现存kg = Math.max(0, round3(it.上海仓入库kg - it.上海仓出库kg));
+    it.合计现存kg = round3(it.保税仓现存kg + it.上海仓现存kg);
+  }
+  return list.sort((a, b) => a.产品名称.localeCompare(b.产品名称, 'zh'));
+}
+
+// 获取产品名称下拉（来自现有库存 + 发货历史）
+async function listProductNames() {
+  const stats = await getStats();
+  return stats.map((s) => s.产品名称);
+}
+
+// ---------- 销量统计（按月，北京时间） ----------
+function monthRange(month) {
+  const now = new Date();
+  let y = now.getFullYear();
+  let m = now.getMonth() + 1;
+  if (month && /^\d{4}-\d{1,2}$/.test(month)) {
+    const parts = month.split('-');
+    y = Number(parts[0]);
+    m = Number(parts[1]);
+  }
+  const offset = 8 * 3600 * 1000; // 北京时间 = UTC+8
+  const start = new Date(Date.UTC(y, m - 1, 1) - offset);
+  const end = new Date(Date.UTC(y, m, 1) - offset);
+  return { start, end, label: `${y}年${m}月`, key: `${y}-${String(m).padStart(2, '0')}` };
+}
+// 统计区间：按月（YYYY-MM）/ 按年（YYYY）/ 全部数据（all）
+function salesRange(month) {
+  const raw = String(month || '').trim();
+  const offset = 8 * 3600 * 1000;
+  if (raw === 'all') {
+    return { start: new Date(Date.UTC(1970, 0, 1) - offset), end: new Date(Date.UTC(2999, 0, 1) - offset), label: '全部时间', key: 'all' };
+  }
+  if (/^\d{4}$/.test(raw)) {
+    const y = Number(raw);
+    return { start: new Date(Date.UTC(y, 0, 1) - offset), end: new Date(Date.UTC(y + 1, 0, 1) - offset), label: `${y}年`, key: raw };
+  }
+  return monthRange(raw);
+}
+
+function monthShipments(rows, start, end) {
+  return rows.filter((r) => {
+    if (r.fields['状态'] !== '已完成') return false;
+    const raw = r.fields['完成时间'] || r.fields['申请时间'] || '';
+    const t = raw ? new Date(raw) : null;
+    if (!t || isNaN(t.getTime())) return false;
+    return t >= start && t < end;
+  });
+}
+
+// 销售记录对应的出库来源字段（用于取 产品规格/规格单位/供应商）
+async function outboundFieldMap() {
+  const [pk, so, uo] = await Promise.all([
+    lark.listRecords(TABLES.pickup),
+    lark.listRecords(TABLES.shanghai_out),
+    lark.listRecords(TABLES.supp_out),
+  ]);
+  const map = new Map();
+  for (const r of [...pk, ...so, ...uo]) map.set(String(r.record_id || ''), r.fields || {});
+  return map;
+}
+// 规格与规格单位合并展示，如 170kg/桶
+function specUnitText(f) {
+  const spec = String((f && f['产品规格']) || '').trim();
+  const su = String((f && f['规格单位']) || '').trim();
+  if (!spec) return su;
+  if (!su) return spec;
+  return spec.includes(su) ? spec : spec + su;
+}
+// 销售日期以「出库日期」为准：仅按出库日期归月（不再用创建时间兜底）
+function salesInMonth(rows, start, end) {
+  return rows.filter((r) => {
+    const f = r.fields || {};
+    const d = String(f['出库日期'] || '').slice(0, 10);
+    const t = d ? new Date(`${d}T00:00:00+08:00`) : null;
+    if (!t || isNaN(t.getTime())) return false;
+    return t >= start && t < end;
+  });
+}
+
+// 当月销量：客户名称取销售订单，按客户汇总 + 按产品（含规格）占比
+async function getSalesSummary(month) {
+  return aggCached(`sales-summary:${String(month || '')}`, 5000, () => getSalesSummaryRaw(month));
+}
+async function getSalesSummaryRaw(month) {
+  const { start, end, label, key } = salesRange(month);
+  const [rows, srcMap] = await Promise.all([listSales(), outboundFieldMap()]);
+  // 销量统计只计入已填写客户名称的销售记录；尚未补全客户的「待处理」事项不计入任何统计
+  const done = salesInMonth(rows, start, end).filter((r) => String(((r.fields || {})['客户名称']) || '').trim());
+  const custMap = {};
+  const prodMap = {};
+  let totalQty = 0;
+  let totalKg = 0;
+
+  for (const r of done) {
+    const f = r.fields || {};
+    const cust = String(f['客户名称'] || '').trim();
+    const prod = String(f['采购产品名称'] || '').trim() || '未填写产品';
+    const unit = String(f['数量单位'] || '');
+    const qty = Number(f['采购数量']) || 0;
+    const src = srcMap.get(String(f['来源记录ID'] || '')) || {};
+    const spec = specUnitText(src);
+    // 统一按 kg 汇总：整袋与拆零包（40.8kg/袋 vs 1.02kg/包）按重量折算后再相加，件数按包装分别保留
+    const kg = src['产品规格'] ? calcSubtotal(src['产品规格'], qty) : 0;
+
+    if (!custMap[cust]) custMap[cust] = { 客户名称: cust, 总数量: 0, 总kg: 0, 金额: 0, 单数: 0, _prod: {} };
+    const c = custMap[cust];
+    c.总数量 = round3(c.总数量 + qty);
+    c.总kg = round3(c.总kg + kg);
+    c.金额 = round3(c.金额 + (Number(f['合同金额']) || 0));
+    c.单数 += 1;
+    const pk = `${prod}||${spec}||${unit}`;
+    if (!c._prod[pk]) c._prod[pk] = { 产品名称: prod, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
+    c._prod[pk].数量 = round3(c._prod[pk].数量 + qty);
+    c._prod[pk].kg = round3(c._prod[pk].kg + kg);
+
+    if (!prodMap[pk]) prodMap[pk] = { 产品名称: prod, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
+    prodMap[pk].数量 = round3(prodMap[pk].数量 + qty);
+    prodMap[pk].kg = round3(prodMap[pk].kg + kg);
+    totalQty = round3(totalQty + qty);
+    totalKg = round3(totalKg + kg);
+  }
+
+  const customers = Object.values(custMap)
+    .map((c) => ({ 客户名称: c.客户名称, 总数量: c.总数量, 总kg: c.总kg, 金额: c.金额, 单数: c.单数, 产品列表: Object.values(c._prod) }))
+    .sort((a, b) => b.总kg - a.总kg || b.总数量 - a.总数量);
+  // 采购金额前十客户（同范围）：取金额降序，产品取该客户采购量（按 kg）最大的产品
+  const topCustomers = customers.slice()
+    .sort((a, b) => b.金额 - a.金额 || b.总kg - a.总kg)
+    .slice(0, 10)
+    .map((c) => {
+      const main = (c.产品列表 || []).slice().sort((a, b) => b.kg - a.kg || b.数量 - a.数量)[0] || { 产品名称: '', 规格: '', 数量: 0, 单位: '', kg: 0 };
+      return { 客户名称: c.客户名称, 金额: c.金额, 产品名称: main.产品名称, 规格: main.规格, 数量: main.数量, 单位: main.单位, kg: main.kg };
+    });
+  const products = Object.values(prodMap)
+    .map((p) => ({ ...p, 占比: totalKg > 0 ? round3((p.kg / totalKg) * 100) : 0 }))
+    .sort((a, b) => b.kg - a.kg);
+
+  // 本年度 1-12 月销售金额（固定口径，不随统计范围变化），供汇总统计右侧柱状图使用
+  const year = new Date(Date.now() + 8 * 3600 * 1000).getUTCFullYear();
+  const monthly = new Array(12).fill(0);
+  for (const r of rows) {
+    const f = r.fields || {};
+    // 与销量统计同口径：未填写客户的待处理销售事项不计入金额统计
+    if (!String(f['客户名称'] || '').trim()) continue;
+    const d = String(f['出库日期'] || '').slice(0, 10);
+    if (d.slice(0, 4) !== String(year)) continue;
+    const m = Number(d.slice(5, 7));
+    if (m >= 1 && m <= 12) monthly[m - 1] = round3(monthly[m - 1] + (Number(f['合同金额']) || 0));
+  }
+
+  return {
+    月份: label,
+    月份键: key,
+    总数量: totalQty,
+    总kg: totalKg,
+    总单数: done.length,
+    客户: customers,
+    产品占比: products,
+    前十客户: topCustomers,
+    月度金额: { 年份: year, 金额: monthly },
+  };
+}
+
+// 某客户当月销售明细（客户名称取销售订单，按出库日期归月）
+async function getCustomerShipments(customer, month) {
+  const { start, end, label } = salesRange(month);
+  const [rows, srcMap] = await Promise.all([listSales(), outboundFieldMap()]);
+  const list = salesInMonth(rows, start, end)
+    .filter((r) => String(r.fields['客户名称'] || '').trim() === customer && customer !== '未填写客户')
+    .map((r) => {
+      const f = r.fields || {};
+      const src = srcMap.get(String(f['来源记录ID'] || '')) || {};
+      const qty = Number(f['采购数量']) || 0;
+      return {
+        出库日期: String(f['出库日期'] || ''),
+        产品名称: f['采购产品名称'] || '',
+        规格: specUnitText(src),
+        数量: qty,
+        kg: src['产品规格'] ? calcSubtotal(src['产品规格'], qty) : 0,
+        单位: f['数量单位'] || '',
+        仓库: f['仓库'] || '',
+        收货信息: f['收货信息'] || '',
+        合同金额: Number(f['合同金额']) || 0,
+        付款方式: f['付款方式'] || '',
+        付款日期: f['付款日期'] || '',
+        协议文件名: f['协议文件名'] || '',
+      };
+    })
+    .sort((a, b) => String(b.出库日期).localeCompare(String(a.出库日期)));
+  return { 客户名称: customer, 月份: label, 记录数: list.length, 明细: list };
+}
+
+// ---------- 提货：保税仓做减法，上海仓做加法，并写一条提货台账 ----------
+// 提货台账只用于记录移库的收货人/用途/收货信息，不重复计入上海仓入库汇总与销量，避免重复统计
+function calcSubtotal(spec, qty) {
+  const kg = specKgPerUnit(spec);
+  if (!kg) return 0;
+  return round3(kg * (Number(qty) || 0));
+}
+// 收货方为「上海仓」时：保税仓出库同时进入上海仓库存（新增入库记录，产品已存在则累加数量）
+const SHANGHAI_RECEIVER = '上海仓';
+// 库存维度：货柜号+产品名称+批次号+产品规格+规格单位
+// 不含货物来源：出库按规则填「当前所在仓库」，入库填上游/原产地，两者必然不同，不能参与比对
+function stockKeyOf(f) {
+  return ['货柜号', '产品名称', '批次号', '产品规格', '规格单位'].map((k) => String((f && f[k]) || '')).join('||');
+}
+// 保税仓实时库存 = 入库申请及记录（到货数量）− 出库申请及记录（发货数量）
+// ---------- 库存换算规则（底层） ----------
+// 规格里的每包装 kg（所有录入/库存/统计换算统一走这里）：
+// 1.02kg/包 → 1.02、40.8kg/袋 → 40.8、20.4kg/箱 → 20.4、950g/瓶 → 0.95、500克/袋 → 0.5、2吨/车 → 2000
+// 重量单位统一使用 g/克、kg/公斤、吨/T（不使用斤）；带重量单位时按单位换算成 kg，无重量单位时取规格里第一个数值
+function specKgPerUnit(spec) {
+  const s = String(spec || '');
+  const m = s.match(/(\d+(?:\.\d+)?)\s*(kg|千克|公斤|g|克|吨|t)/i);
+  if (m) {
+    const n = Number(m[1]);
+    const u = m[2].toLowerCase();
+    if (u === 'g' || u === '克') return Math.round((n / 1000) * 1e6) / 1e6;
+    if (u === '吨' || u === 't') return Math.round(n * 1000 * 1e6) / 1e6;
+    return n;
+  }
+  const m2 = s.match(/\d+(?:\.\d+)?/);
+  return m2 ? Number(m2[0]) : 0;
+}
+// ---------- 出入库批次精确关联（统一规则，库存/校验/统计共用） ----------
+// 文本归一：「无」「-」「—」「/」与空值等价，避免同一批次因写法不同识别不到
+function normBatchText(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^(无|-|—|–|\/|\\|无批次|暂无)$/.test(s) ? '' : s;
+}
+// 规格按单包装 kg 归一：0.95、0.95kg/瓶、950g/瓶 → "0.95"
+function specKgKey(f) {
+  const kg = round3(specKgPerUnit(f && f['产品规格']));
+  return kg > 0 ? String(kg) : `raw:${String((f && f['产品规格']) || '').trim()}`;
+}
+// 批次精确键：仓库(补充仓) + 货柜号 + 产品名称 + 批次号
+function batchExactKey(f, withWarehouse) {
+  const parts = [];
+  if (withWarehouse) parts.push(normBatchText(f['仓库']));
+  parts.push(normBatchText(f['货柜号']));
+  parts.push(String(f['产品名称'] || '').trim());
+  parts.push(normBatchText(f['批次号']));
+  return parts.join('||');
+}
+// 批次模糊键（产品名称写法不同时兜底关联，如「巴西莓浆」vs「巴西莓浆14%」）：仓库 + 货柜号 + 批次号 + 单包装 kg
+function batchFuzzyKey(f, withWarehouse) {
+  const parts = [];
+  if (withWarehouse) parts.push(normBatchText(f['仓库']));
+  parts.push(normBatchText(f['货柜号']));
+  parts.push(normBatchText(f['批次号']));
+  parts.push(specKgKey(f));
+  return parts.join('||');
+}
+// 出库行 → 对应入库批次键：精确匹配优先；否则按模糊键唯一命中时归入该入库批次
+function makeOutBatchResolver(entries, withWarehouse) {
+  const exact = new Set();
+  const fuzzy = new Map();
+  const byContainerBatch = new Map();
+  const byBatchNo = new Map();
+  const add = (map, k, bk) => {
+    if (!map.has(k)) map.set(k, new Set());
+    map.get(k).add(bk);
+  };
+  for (const e of entries) {
+    const f = e.fields || {};
+    const bk = e.batchKey || batchExactKey(f, withWarehouse);
+    exact.add(bk);
+    add(fuzzy, batchFuzzyKey(f, withWarehouse), bk);
+    const wh = withWarehouse ? `${normBatchText(f['仓库'])}||` : '';
+    const batchNo = normBatchText(f['批次号']);
+    const container = normBatchText(f['货柜号']);
+    if (batchNo) {
+      add(byBatchNo, `${wh}${batchNo}`, bk);
+      if (container) add(byContainerBatch, `${wh}${container}||${batchNo}`, bk);
+    }
+  }
+  return (f) => {
+    const e = batchExactKey(f, withWarehouse);
+    if (exact.has(e)) return e;
+    const cand = fuzzy.get(batchFuzzyKey(f, withWarehouse));
+    if (cand && cand.size === 1) return Array.from(cand)[0];
+    // 兜底：出库行未填/填错货柜号（或拆零规格与库存展示规格不同）时，
+    // 按「货柜号+批次号」或「批次号」在库存中唯一命中即归入该入库批次
+    const wh = withWarehouse ? `${normBatchText(f['仓库'])}||` : '';
+    const batchNo = normBatchText(f['批次号']);
+    const container = normBatchText(f['货柜号']);
+    if (batchNo) {
+      if (container) {
+        const c1 = byContainerBatch.get(`${wh}${container}||${batchNo}`);
+        if (c1 && c1.size === 1) return Array.from(c1)[0];
+      }
+      const c2 = byBatchNo.get(`${wh}${batchNo}`);
+      if (c2 && c2.size === 1) return Array.from(c2)[0];
+    }
+    return e;
+  };
+}
+// 出库记录归属到对应入库批次的产品名称（用于按产品汇总统计，容忍出库时名称写法不一致）
+function makeProductNameResolver(inRows, withWarehouse) {
+  const entries = (inRows || [])
+    .filter((r) => ((r.fields || {})['产品名称']))
+    .map((r) => ({ fields: r.fields, batchKey: batchExactKey(r.fields, withWarehouse) }));
+  const resolveOut = makeOutBatchResolver(entries, withWarehouse);
+  const nameOf = new Map();
+  for (const e of entries) {
+    const specK = `${e.batchKey}||${specKgKey(e.fields)}`;
+    if (!nameOf.has(specK)) nameOf.set(specK, String(e.fields['产品名称']));
+    if (!nameOf.has(e.batchKey)) nameOf.set(e.batchKey, String(e.fields['产品名称']));
+  }
+  return (f) => {
+    const bk = resolveOut(f);
+    return nameOf.get(`${bk}||${specKgKey(f)}`) || nameOf.get(bk) || String(f['产品名称'] || '');
+  };
+}
+// ---------- 产品包装层级（自动识别，出库选包装/库存展示/统计换算共用） ----------
+// 同一产品出现过的规格中，大包装 kg ÷ 最小包装 kg 为整数（2~100 倍）即视为可拆零：
+// 巴西莓浆14% → 1.02kg/包（最小包装）、20.4kg/箱=20包、40.8kg/袋=40包；170kg/桶、0.95kg/瓶 不满足整数倍，独立不拆
+function isPackMultiple(big, small) {
+  if (!(big > small && small > 0)) return false;
+  const q = big / small;
+  return q >= 2 - 1e-9 && q <= 100 + 1e-9 && Math.abs(q - Math.round(q)) < 1e-6;
+}
+function buildPackagingMap(rowsByTable) {
+  const prodSpecs = new Map(); // product → Map(kg → { 产品规格, 规格单位, 数量单位, kgPerUnit, inbound })
+  for (const { rows, inbound } of rowsByTable) {
+    for (const r of rows || []) {
+      const f = (r && r.fields) || {};
+      const prod = String(f['产品名称'] || '').trim();
+      const kg = round3(specKgPerUnit(f['产品规格']));
+      if (!prod || !(kg > 0)) continue;
+      if (!prodSpecs.has(prod)) prodSpecs.set(prod, new Map());
+      const specs = prodSpecs.get(prod);
+      const key = String(kg);
+      const item = {
+        产品规格: String(f['产品规格'] || '').trim(),
+        规格单位: String(f['规格单位'] || '').trim(),
+        数量单位: String(f['数量单位'] || '').trim(),
+        kgPerUnit: kg,
+        inbound: !!inbound,
+      };
+      const cur = specs.get(key);
+      if (!cur) { specs.set(key, item); continue; }
+      // 展示口径：优先入库记录，其次单位信息更完整的记录
+      const betterUnit = (!cur.规格单位 && item.规格单位) || (!cur.数量单位 && item.数量单位);
+      if ((item.inbound && !cur.inbound) || betterUnit) specs.set(key, { ...cur, ...item, inbound: cur.inbound || item.inbound });
+    }
+  }
+  const out = {};
+  for (const [prod, specs] of prodSpecs) {
+    const list = Array.from(specs.values()).map(({ inbound, ...rest }) => rest).sort((a, b) => b.kgPerUnit - a.kgPerUnit);
+    // 最小包装：能与更大包装形成整数倍关系（2~100）的最小规格
+    const asc = list.slice().sort((a, b) => a.kgPerUnit - b.kgPerUnit);
+    let baseKg = 0;
+    for (const s of asc) {
+      if (asc.some((b) => isPackMultiple(b.kgPerUnit, s.kgPerUnit))) { baseKg = s.kgPerUnit; break; }
+    }
+    out[prod] = list.map((s) => {
+      const inFamily = baseKg > 0 && isPackMultiple(s.kgPerUnit, baseKg);
+      return {
+        ...s,
+        族: String(inFamily ? baseKg : s.kgPerUnit),
+        每大包装含: inFamily && s.kgPerUnit > baseKg ? Math.round(s.kgPerUnit / baseKg) : 1,
+        可拆零: inFamily && s.kgPerUnit > baseKg,
+      };
+    });
+  }
+  return out;
+}
+async function getPackaging() {
+  return aggCached('packaging-map', 5000, async () => {
+    const defs = [
+      [TABLES.bonded, true], [TABLES.shanghai_in, true], [TABLES.supp_in, true],
+      [TABLES.pickup, false], [TABLES.shanghai_out, false], [TABLES.supp_out, false],
+    ];
+    const rowsByTable = [];
+    for (const [tableId, inbound] of defs) {
+      if (!tableId) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const rows = await lark.listRecords(tableId);
+      rowsByTable.push({ rows, inbound });
+    }
+    return buildPackagingMap(rowsByTable);
+  });
+}
+// 同一批次内做包装换算后计算现存：
+// 1) 按「货柜号+产品名称+批次号(+仓库)」归为一个批次（出库行名称/规格写法不同时按模糊键归回入库批次），
+//    同批次内按「单包装 kg」归并规格（0.95 与 0.95kg/瓶、950g/瓶 视为同一规格）并按 每包装kg 从小到大排序；
+// 2) 某一规格出库超出自身入库（例如按包发货、按包零散出货）时，负余额按 kg 折算扣减同批次更大的包装
+//    （40.8kg/袋 = 40×1.02kg/包，20.4kg/箱 = 20×1.02kg/包），保证零散发货直接从对应批次库存扣除；
+// 3) 任何规格余额 ≤ 0 一律视为已消耗完，不产出负数库存行。
+function buildBatchStock(inRows, outRows, withWarehouse, packagingMap) {
+  const inEntries = (inRows || [])
+    .filter((r) => ((r.fields || {})['产品名称']))
+    .map((r) => ({ fields: r.fields || {}, batchKey: batchExactKey(r.fields || {}, withWarehouse) }));
+  const resolveOut = makeOutBatchResolver(inEntries, withWarehouse);
+  const batches = new Map();
+  const push = (f, bk, sign) => {
+    if (!f['产品名称']) return;
+    if (!batches.has(bk)) batches.set(bk, new Map());
+    const specs = batches.get(bk);
+    const sk = specKgKey(f);
+    if (!specs.has(sk)) {
+      specs.set(sk, {
+        fields: Object.assign({}, f),
+        kgPerUnit: specKgPerUnit(f['产品规格']),
+        inKg: 0,
+        outKg: 0,
+        ts: Date.parse(f['创建时间'] || f['入库时间'] || f['出库时间'] || '') || 0,
+        batchKey: bk,
+      });
+    }
+    const it = specs.get(sk);
+    const qtyField = sign > 0 ? '到货数量' : '发货数量';
+    const kg = calcSubtotal(f['产品规格'], Number(f[qtyField]) || 0);
+    if (sign > 0) it.inKg += kg; else it.outKg += kg;
+    const t = Date.parse(f['创建时间'] || f['入库时间'] || f['出库时间'] || '') || 0;
+    if (!it.ts || (t && t < it.ts)) it.ts = t;
+  };
+  for (const e of inEntries) push(e.fields, e.batchKey, 1);
+  for (const r of outRows) {
+    const f = r.fields || {};
+    if (!f['产品名称']) continue;
+    push(f, resolveOut(f), -1);
+  }
+  const out = [];
+  for (const specs of batches.values()) {
+    const list = Array.from(specs.values())
+      .map((x) => ({ ...x, netKg: round3(x.inKg - x.outKg) }))
+      .sort((a, b) => (a.kgPerUnit || Number.MAX_SAFE_INTEGER) - (b.kgPerUnit || Number.MAX_SAFE_INTEGER));
+    // 小包装的负数按 kg 转嫁给更大的包装（零散发货直接从批次库存扣除）
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].netKg >= 0) continue;
+      let deficit = -list[i].netKg;
+      list[i].netKg = 0;
+      for (let j = i + 1; j < list.length && deficit > 0; j += 1) {
+        if (list[j].netKg <= 0) continue;
+        const take = Math.min(list[j].netKg, deficit);
+        list[j].netKg = round3(list[j].netKg - take);
+        deficit = round3(deficit - take);
+      }
+    }
+    // 批次可用总量（kg）：同批次所有规格合计，供前端按所选包装换算「剩余数量」
+    const batchKg = round3(list.reduce((s, x) => s + Math.max(0, x.netKg), 0));
+    if (batchKg <= 0) continue;
+    for (const it of list) {
+      if (it.netKg <= 0) continue;
+      let outFields = it.fields;
+      let kgPerUnit = it.kgPerUnit;
+      let qty;
+      const wholeBig = kgPerUnit > 0 && Math.abs(it.netKg / kgPerUnit - Math.round(it.netKg / kgPerUnit)) < 1e-6;
+      // 展示包装：够整大包装按原包装显示（10 袋）；拆零后不足整袋时按产品最小包装显示（37 包 / 37.74kg），不出现分数袋
+      const packList = (packagingMap && packagingMap[String(it.fields['产品名称'] || '').trim()]) || [];
+      const pack = packList.find((p) => Math.abs(p.kgPerUnit - kgPerUnit) < 1e-6);
+      const baseKg = pack ? Number(pack.族 || 0) : 0;
+      const basePack = baseKg > 0 && baseKg < kgPerUnit ? packList.find((p) => Math.abs(p.kgPerUnit - baseKg) < 1e-6) : null;
+      if (!wholeBig && basePack) {
+        outFields = {
+          ...it.fields,
+          产品规格: basePack.产品规格,
+          规格单位: basePack.规格单位,
+          数量单位: basePack.数量单位,
+        };
+        kgPerUnit = basePack.kgPerUnit;
+        qty = kgPerUnit > 0 ? round3(it.netKg / kgPerUnit) : round3(it.netKg);
+      } else {
+        qty = kgPerUnit > 0 ? round3(it.netKg / kgPerUnit) : round3(it.netKg);
+      }
+      if (qty <= 0) continue;
+      out.push({ fields: outFields, qty, ts: it.ts, batchKey: it.batchKey, batchKg });
+    }
+  }
+  return out;
+}
+// 出库前库存校验：出库行必须能用统一批次规则匹配到现存库存且数量足够，匹配不到直接阻止提交并提示可用库存
+async function assertOutboundStock(key, list, excludeOutId) {
+  if (!OUTBOUND_KEYS.includes(key)) return;
+  const withWarehouse = key === 'supp_out';
+  const stock = key === 'pickup' ? await getBondedStock(excludeOutId)
+    : key === 'shanghai_out' ? await getShanghaiStock(excludeOutId)
+      : await getSuppStock(excludeOutId);
+  const resolveOut = makeOutBatchResolver(stock, withWarehouse);
+  const avail = new Map();
+  for (const x of stock) {
+    avail.set(x.batchKey, round3((avail.get(x.batchKey) || 0) + calcSubtotal(x.fields['产品规格'], x.qty)));
+  }
+  const used = new Map();
+  const locName = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : '';
+  for (const f of list) {
+    const qty = Number(f['发货数量']) || 0;
+    if (!(qty > 0)) throw new Error(`「${f['产品名称'] || ''}」发货数量必须大于 0`);
+    const needKg = calcSubtotal(f['产品规格'], qty);
+    if (needKg <= 0) {
+      throw new Error(`「${f['产品名称'] || ''}」的产品规格「${f['产品规格'] || ''}」无法换算重量，请填写正确的规格（如 170kg/桶、950g/瓶）`);
+    }
+    const bk = resolveOut(f);
+    const base = avail.get(bk) || 0;
+    const done = used.get(bk) || 0;
+    if (needKg + done > base + 1e-6) {
+      const where = withWarehouse ? `「${String(f['仓库'] || '')}」` : locName;
+      if (base <= 0) {
+        const tips = Array.from(new Set(stock.map((x) => `${x.fields['产品名称'] || ''}/批次${x.fields['批次号'] || '无'}/${x.fields['产品规格'] || ''}`))).slice(0, 8);
+        throw new Error(`${where}没有匹配到「${f['产品名称'] || ''}」（批次 ${f['批次号'] || '无'}，规格 ${f['产品规格'] || ''}）的现存库存，无法扣减，已阻止提交。${tips.length ? `当前库存：${tips.join('；')}` : '该仓库当前无库存'}`);
+      }
+      throw new Error(`${where}「${f['产品名称'] || ''}」批次「${f['批次号'] || '无'}」库存不足（可用 ${round3(base - done)}kg，需 ${round3(needKg)}kg）`);
+    }
+    used.set(bk, round3(done + needKg));
+  }
+}
+async function getBondedStock(excludeOutId) {
+  const [inRows, outRows, pack] = await Promise.all([lark.listRecords(TABLES.bonded), lark.listRecords(TABLES.pickup), getPackaging()]);
+  const outs = excludeOutId ? outRows.filter((r) => r.record_id !== excludeOutId) : outRows;
+  // 批次维度：货柜号 + 产品名称 + 批次号（同批次内允许包/箱/袋换算扣减）
+  return buildBatchStock(inRows, outs, false, pack);
+}
+// 补充仓储实时库存 = 补充仓储入库 − 补充仓储出库（维度含仓库）
+async function getSuppStock(excludeOutId) {
+  const [inRows, outRows, pack] = await Promise.all([lark.listRecords(TABLES.supp_in), lark.listRecords(TABLES.supp_out), getPackaging()]);
+  const outs = excludeOutId ? outRows.filter((r) => r.record_id !== excludeOutId) : outRows;
+  // 批次维度：仓库 + 货柜号 + 产品名称 + 批次号（同批次内允许包/箱/袋换算扣减）
+  return buildBatchStock(inRows, outs, true, pack);
+}
+// 上海仓实时库存 = 上海仓入库 − 上海仓出库（维度同保税仓）
+async function getShanghaiStock(excludeOutId) {
+  const [inRows, outRows, pack] = await Promise.all([lark.listRecords(TABLES.shanghai_in), lark.listRecords(TABLES.shanghai_out), getPackaging()]);
+  const outs = excludeOutId ? outRows.filter((r) => r.record_id !== excludeOutId) : outRows;
+  return buildBatchStock(inRows, outs, false, pack);
+}
+// 汇总统计（按仓储位置）：保税仓库 / 上海仓库 / 各补充仓仓库
+async function getStatsByLocation() {
+  return aggCached('stats-location', 5000, getStatsByLocationRaw);
+}
+async function getStatsByLocationRaw() {
+  const [bonded, picks, sIn, sOut, pIn, pOut] = await Promise.all([
+    lark.listRecords(TABLES.bonded),
+    lark.listRecords(TABLES.pickup),
+    lark.listRecords(TABLES.shanghai_in),
+    lark.listRecords(TABLES.shanghai_out),
+    lark.listRecords(TABLES.supp_in),
+    lark.listRecords(TABLES.supp_out),
+  ]);
+  const map = new Map();
+  // 汇总只按「仓储位置 + 产品名称」归并，不再展开供应商/批次等细项（细项在各仓库库存明细中看）
+  const ensure = (loc, name) => {
+    const k = `${loc}||${name}`;
+    if (!map.has(k)) map.set(k, { 仓储位置: loc, 产品名称: name, 入库kg: 0, 出库kg: 0, 现存kg: 0 });
+    return map.get(k);
+  };
+  const add = (loc, rows, field, sign, nameFn) => {
+    for (const r of rows) {
+      const f = r.fields;
+      const name = nameFn ? nameFn(f) : f['产品名称'];
+      if (!name) continue;
+      const kg = calcSubtotal(f['产品规格'], Number(f[field]) || 0);
+      const it = ensure(loc, name);
+      if (sign > 0) it.入库kg += kg; else it.出库kg += kg;
+    }
+  };
+  add('保税仓库', bonded, '到货数量', 1);
+  add('保税仓库', picks, '发货数量', -1, makeProductNameResolver(bonded, false));
+  add('上海仓库', sIn, '到货数量', 1);
+  add('上海仓库', sOut, '发货数量', -1, makeProductNameResolver(sIn, false));
+  for (const r of pIn) {
+    const f = r.fields;
+    if (!f['产品名称']) continue;
+    const loc = String(f['仓库'] || '补充仓');
+    const it = ensure(loc, f['产品名称']);
+    it.入库kg += calcSubtotal(f['产品规格'], Number(f['到货数量']) || 0);
+  }
+  // 补充仓出库按批次归回对应入库的产品名称（出库名称写法不同也能正确抵减同一条库存）
+  const pOutName = makeProductNameResolver(pIn, true);
+  for (const r of pOut) {
+    const f = r.fields;
+    if (!f['产品名称']) continue;
+    const loc = String(f['仓库'] || '补充仓');
+    const it = ensure(loc, pOutName(f));
+    it.出库kg += calcSubtotal(f['产品规格'], Number(f['发货数量']) || 0);
+  }
+  // 现存为 0 或负数视为「没有」，不进入任何统计
+  return Array.from(map.values())
+    .map((it) => ({
+      ...it,
+      入库kg: round3(it.入库kg),
+      出库kg: round3(it.出库kg),
+      现存kg: round3(it.入库kg - it.出库kg),
+    }))
+    .filter((it) => it.现存kg > 0);
+}
+// 保税仓出库（表格批量提交）：逐行校验实时库存后写入，并自动生成收货仓库入库记录
+async function createPickupRows(rows, actor) {
+  const list = (rows || []).filter((f) => f && typeof f === 'object' && Object.keys(f).length);
+  if (!list.length) throw new Error('没有可提交的数据行');
+  if (list.length > 500) throw new Error('单次最多提交 500 行，请分批提交');
+  if (list.some((f) => f['生产单号'] !== undefined)) await ensureOutboundOrderField('pickup');
+  // 统一批次规则校验库存（支持包/箱/袋零散换算扣减），匹配不到直接阻止提交
+  await assertOutboundStock('pickup', list);
+  let sales = 0;
+  for (const f of list) {
+    const qty = Number(f['发货数量']) || 0;
+    const date = f['出库日期'] || todayStr();
+    // eslint-disable-next-line no-await-in-loop
+    const createdRec = await lark.createRecord(TABLES.pickup, {
+      ...f,
+      '小计(kg)': calcSubtotal(f['产品规格'], qty),
+      出库日期: date,
+      出库时间: f['出库时间'] || nowISO(),
+      操作人: actor || '',
+    });
+    // eslint-disable-next-line no-await-in-loop
+    await autoAddSourceDict(f, actor);
+    // eslint-disable-next-line no-await-in-loop
+    await linkInbound({ source: '保税仓', receiver: f['收货方'], fields: f, qty, date, srcId: createdRec && createdRec.record_id });
+    // eslint-disable-next-line no-await-in-loop
+    const s = await createSalesFromOutbound('pickup', f, createdRec && createdRec.record_id);
+    if (s) sales++;
+    // 用途=生产：自动生成投料事项（指定生产单号时直接并入该生产单）
+    // eslint-disable-next-line no-await-in-loop
+    await createProductionFromOutbound('pickup', f, createdRec && createdRec.record_id);
+  }
+  await audit(actor, 'batch_create', 'pickup', `保税仓出库 ${list.length} 条`);
+  return { created: list.length, sales };
+}
+// 流转核查：找出各出入库表中重复的流水（同 产品+货柜+批次+规格+数量+日期）
+async function getFlowCheck() {
+  const defs = [
+    ['保税仓入库', TABLES.bonded, '到货数量', '入库日期'],
+    ['上海仓入库', TABLES.shanghai_in, '到货数量', '入库日期'],
+    ['补充仓入库', TABLES.supp_in, '到货数量', '入库日期'],
+    ['保税仓出库', TABLES.pickup, '发货数量', '出库日期'],
+    ['上海仓出库', TABLES.shanghai_out, '发货数量', '出库日期'],
+    ['补充仓出库', TABLES.supp_out, '发货数量', '出库日期'],
+  ];
+  const out = [];
+  for (const [label, tid, qf, df] of defs) {
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await lark.listRecords(tid);
+    const map = new Map();
+    for (const r of rows) {
+      const f = r.fields;
+      if (!f['产品名称']) continue;
+      const k = [String(f['仓库'] || ''), String(f['产品名称'] || ''), String(f['货柜号'] || ''), String(f['批次号'] || ''), String(f['产品规格'] || ''), Number(f[qf]) || 0, String(f[df] || '')].join('||');
+      if (!map.has(k)) map.set(k, { count: 0, sample: f });
+      map.get(k).count++;
+    }
+    for (const v of map.values()) {
+      if (v.count < 2) continue;
+      out.push({
+        表: label,
+        重复次数: v.count,
+        仓库: String(v.sample['仓库'] || ''),
+        产品名称: String(v.sample['产品名称'] || ''),
+        货柜号: String(v.sample['货柜号'] || ''),
+        批次号: String(v.sample['批次号'] || ''),
+        数量: Number(v.sample[qf]) || 0,
+        日期: String(v.sample[df] || ''),
+        备注: String(v.sample['备注'] || ''),
+      });
+    }
+  }
+  // 疑似：同一条上游出库被改日期后重复生成的下游入库（产品/货柜/批次/规格相同、日期不同、且为自动生成）
+  const inDefs = [
+    ['保税仓入库', TABLES.bonded, '入库日期'],
+    ['上海仓入库', TABLES.shanghai_in, '入库日期'],
+    ['补充仓入库', TABLES.supp_in, '入库日期'],
+  ];
+  for (const [label, tid, df] of inDefs) {
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await lark.listRecords(tid);
+    const map = new Map();
+    for (const r of rows) {
+      const f = r.fields || {};
+      if (!f['产品名称']) continue;
+      const remark = String(f['备注'] || '');
+      const auto = remark.includes(AUTO_IN_TAG) || remark.includes('自动生成') || String(f['创建人'] || '') === 'system';
+      if (!auto) continue;
+      const k = [String(f['仓库'] || ''), String(f['产品名称'] || ''), String(f['货柜号'] || ''), String(f['批次号'] || ''), String(f['产品规格'] || ''), String(f['规格单位'] || '')].join('||');
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(f);
+    }
+    for (const list of map.values()) {
+      const dates = new Set(list.map((f) => String(f[df] || '')));
+      if (list.length < 2 || dates.size < 2) continue;
+      out.push({
+        表: label,
+        重复次数: list.length,
+        仓库: String(list[0]['仓库'] || ''),
+        产品名称: String(list[0]['产品名称'] || ''),
+        货柜号: String(list[0]['货柜号'] || ''),
+        批次号: String(list[0]['批次号'] || ''),
+        数量: list.reduce((s, f) => s + (Number(f['到货数量']) || 0), 0),
+        日期: Array.from(dates).sort().join(' / '),
+        备注: '疑似同一条上游出库改日期后重复生成，请核对后删除多余记录',
+      });
+    }
+  }
+  return out;
+}
+async function pickup(actor, payload) {
+  const recordId = payload.bonded_record_id;
+  const qty = Number(payload.qty);
+  const receiver = String(payload.receiver || '').trim();
+  if (!recordId) throw new Error('缺少保税仓记录');
+  if (!qty || qty <= 0) throw new Error('发货数量必须大于 0');
+  const rows = await lark.listRecords(TABLES.bonded);
+  const rec = rows.find((r) => r.record_id === recordId);
+  if (!rec) throw new Error('保税仓记录不存在');
+  const f = rec.fields;
+  const stock = await getBondedStock();
+  // 按统一批次规则（容忍「无」与空值、规格写法差异）以 kg 核算可用量，支持零散发货从批次库存扣除
+  const resolveOut = makeOutBatchResolver(stock, false);
+  const bk = resolveOut(f);
+  const availableKg = stock.filter((x) => x.batchKey === bk)
+    .reduce((s, x) => s + calcSubtotal(x.fields['产品规格'], x.qty), 0);
+  const needKg = calcSubtotal(f['产品规格'], qty);
+  if (needKg > availableKg + 1e-6) {
+    throw new Error(`可用数量不足（批次现存 ${round3(availableKg)}kg，需 ${round3(needKg)}kg）`);
+  }
+  const remain = round3(availableKg - needKg);
+  const subtotal = calcSubtotal(f['产品规格'], qty);
+  const base = {
+    产品名称: f['产品名称'] || '',
+    货物来源: f['货物来源'] || '',
+    供应商: f['供应商'] || '',
+    货柜号: f['货柜号'] || '',
+    批次号: f['批次号'] || '',
+    产品规格: f['产品规格'] || '',
+    规格单位: f['规格单位'] || '',
+    数量单位: f['数量单位'] || '',
+    '小计(kg)': subtotal,
+  };
+  if (receiver === SHANGHAI_RECEIVER || (await warehouseNames()).has(receiver)) {
+    // 收货方为仓库词条：自动生成该仓库的入库记录（上海仓 → 上海仓入库，其他仓库 → 补充仓储入库）
+    await linkInbound({
+      source: '保税仓',
+      receiver,
+      fields: { ...base, 备注: payload.note || '' },
+      qty,
+      date: payload.inbound_date || todayStr(),
+    });
+  }
+  // 出库申请及记录（收货方非上海仓时即为直接对外出库）
+  const createdPickup = await lark.createRecord(TABLES.pickup, {
+    ...base,
+    发货数量: qty,
+    收货方: receiver,
+    用途: payload.purpose || '',
+    收货信息: payload.receive_info || '',
+    备注: payload.note || '',
+    出库日期: payload.outbound_date || todayStr(),
+    出库时间: nowISO(),
+    操作人: (actor && (actor.display_name || actor.username)) || '',
+  });
+  await createSalesFromOutbound('pickup', {
+    ...base,
+    发货数量: qty,
+    用途: payload.purpose || '',
+    收货信息: payload.receive_info || '',
+    出库日期: payload.outbound_date || todayStr(),
+    备注: payload.note || '',
+  }, createdPickup && createdPickup.record_id);
+  await audit(actor && actor.username, 'pickup', `bonded:${recordId}`, `出库 ${qty} → ${receiver || '未填收货方'}，剩余 ${remain}，货柜 ${f['货柜号'] || ''}`);
+  return { ok: true, remain, toShanghai: receiver === SHANGHAI_RECEIVER };
+}
+
+// ---------- 基础字典（货物来源等可维护选项） ----------
+async function listDict(type) {
+  const rows = await lark.listRecords(TABLES.dict);
+  const t = String(type || '').trim();
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    if (String(r.fields['类型'] || '').trim() !== t) continue;
+    const v = String(r.fields['值'] || '').trim();
+    if (v && !seen.has(v)) { seen.add(v); out.push(v); }
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'zh'));
+}
+async function addDict(type, value, actor) {
+  const t = String(type || '').trim();
+  const v = String(value || '').trim();
+  if (!t) throw new Error('缺少字典类型');
+  if (!v) throw new Error('字典值不能为空');
+  const rows = await lark.listRecords(TABLES.dict);
+  const exists = rows.some((r) => String(r.fields['类型'] || '').trim() === t && String(r.fields['值'] || '').trim() === v);
+  if (!exists) {
+    await lark.createRecord(TABLES.dict, { 类型: t, 值: v, 创建时间: nowISO(), 创建人: actor || '' });
+    await audit(actor, 'dict_add', `${t}:${v}`, '');
+  }
+  return { ok: true, values: await listDict(t) };
+}
+async function removeDict(type, value, actor) {
+  const t = String(type || '').trim();
+  const v = String(value || '').trim();
+  if (!t || !v) throw new Error('缺少字典类型或值');
+  const rows = await lark.listRecords(TABLES.dict);
+  const targets = rows.filter((r) => String(r.fields['类型'] || '').trim() === t && String(r.fields['值'] || '').trim() === v);
+  if (targets.length) {
+    await lark.batchDelete(TABLES.dict, targets.map((r) => r.record_id));
+    await audit(actor, 'dict_del', `${t}:${v}`, '');
+  }
+  return { ok: true, values: await listDict(t) };
+}
+
+// ---------- 客户订单（微信端自助下单） ----------
+const ORDER_PENDING = '待处理';
+const ORDER_CONFIRMED = '已确认';
+const ORDER_SHIPPED = '已发货';
+const ORDER_CANCELED = '已取消';
+
+function genCustomerOrderNo() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const stamp = d.toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  return `KH${stamp}${String(Math.floor(Math.random() * 900) + 100)}`;
+}
+
+// 客户订单扩展字段：服务销售经理（H5 索样时填写，便于跟进）；首次使用时自动补进表结构（幂等）
+let orderExtraFieldsPromise = null;
+function ensureOrderExtraFields() {
+  if (!TABLES.orders) return Promise.resolve();
+  if (!orderExtraFieldsPromise) {
+    orderExtraFieldsPromise = (async () => {
+      const existing = new Set(await lark.listFields(TABLES.orders));
+      if (!existing.has('服务销售经理')) await lark.createField(TABLES.orders, '服务销售经理', 1);
+    })().catch((e) => {
+      orderExtraFieldsPromise = null;
+      throw e;
+    });
+  }
+  return orderExtraFieldsPromise;
+}
+
+async function createCustomerOrder(payload) {
+  const type = String(payload['订单类型'] || '').trim();
+  if (type !== '采购' && type !== '样品') throw new Error('请选择订单类型');
+  const company = String(payload['品牌公司'] || '').trim();
+  const receiver = String(payload['收货人'] || '').trim();
+  const phone = String(payload['联系电话'] || '').trim();
+  const address = String(payload['收货地址'] || '').trim();
+  const purpose = String(payload['用途'] || '').trim();
+  const product = String(payload['产品名称'] || '').trim();
+  const unit = String(payload['单位'] || '').trim();
+  const sampleNote = String(payload['样品说明'] || '').trim();
+  const salesManager = String(payload['服务销售经理'] || '').trim();
+  const qty = Number(payload['数量']) || 0;
+
+  if (!company) throw new Error('请填写品牌/公司名称');
+  if (!receiver) throw new Error('请填写收货人姓名');
+  if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error('请填写正确的 11 位手机号码');
+  if (address.length < 5) throw new Error('请填写完整的收货地址');
+  if (!purpose) throw new Error('请填写用途');
+  if (type === '采购') {
+    if (!product) throw new Error('请选择产品名称');
+    if (!qty || qty <= 0) throw new Error('请填写正确的数量');
+    if (!unit) throw new Error('请填写单位');
+  } else if (!sampleNote && !product) {
+    throw new Error('请填写需求概述');
+  }
+
+  const orderNo = genCustomerOrderNo();
+  const fields = {
+    订单号: orderNo,
+    订单类型: type,
+    品牌公司: company,
+    收货人: receiver,
+    联系电话: phone,
+    收货地址: address,
+    用途: purpose,
+    产品名称: product,
+    数量: qty || 0,
+    单位: unit,
+    样品说明: sampleNote,
+    状态: ORDER_PENDING,
+    提交时间: nowISO(),
+    openid: String(payload.openid || ''),
+  };
+  // 服务销售经理：先确保字段存在再写入，字段不可用时不影响下单主流程
+  if (salesManager) {
+    try {
+      await ensureOrderExtraFields();
+      fields['服务销售经理'] = salesManager;
+    } catch (e) { console.error('ensure 服务销售经理 failed:', e.message); }
+  }
+  const rec = await lark.createRecord(TABLES.orders, fields);
+  const summary = type === '采购' ? `${product} ${qty}${unit}` : (sampleNote || product || '样品需求');
+  await notifyUsersWithPerm('ship_handle', {
+    类型: '客户订单',
+    标题: `新${type}订单 ${orderNo}`,
+    内容: `${company} 提交${type}：${summary}，联系人 ${receiver} ${phone}${salesManager ? `，服务销售经理 ${salesManager}` : ''}。请及时处理。`,
+    关联单号: orderNo,
+    关联记录ID: rec.record_id,
+  });
+  await audit('客户下单', 'customer_order', orderNo, `${type} ${company}`);
+  return { ok: true, 订单号: orderNo, record_id: rec.record_id };
+}
+
+async function listCustomerOrders() {
+  // 写入时会精确失效订单表缓存，这里可直接使用短缓存，减少重复整表读取
+  const rows = await lark.listRecords(TABLES.orders);
+  return rows.sort((a, b) => String(b.fields['提交时间']).localeCompare(String(a.fields['提交时间'])));
+}
+
+async function confirmCustomerOrder(actor, recordId) {
+  const rec = await lark.getRecord(TABLES.orders, recordId);
+  if (!rec) throw new Error('订单不存在');
+  return confirmOrderRecord(actor, rec);
+}
+
+// 确认订单并生成发货申请（调用方已持有订单记录时复用，避免重复读取）
+async function confirmOrderRecord(actor, rec) {
+  const f = rec.fields;
+  if (f['状态'] !== ORDER_PENDING) throw new Error('该订单已处理，无法重复确认');
+  const isSample = f['订单类型'] === '样品';
+  const receive = [f['收货人'], f['联系电话'], f['收货地址']].filter(Boolean).join(' ');
+  const ship = await createShipRequest(actor, {
+    产品名称: f['产品名称'] || (isSample ? '样品' : ''),
+    数量: Number(f['数量']) > 0 ? Number(f['数量']) : (isSample ? 1 : 0),
+    单位: f['单位'] || (isSample ? '份' : ''),
+    客户名称: f['品牌公司'] || '',
+    用途: isSample && f['样品说明'] ? `${f['用途'] || ''}（${f['样品说明']}）` : (f['用途'] || ''),
+    收货信息: receive,
+    申请类型: isSample ? '发样' : '采购发货',
+  });
+  await lark.updateRecord(TABLES.orders, rec.record_id, {
+    状态: ORDER_CONFIRMED,
+    处理人: actor.display_name,
+    处理时间: nowISO(),
+    发货单号: ship['申请单号'],
+  });
+  await audit(actor.username, 'order_confirm', f['订单号'] || rec.record_id, `转发货申请 ${ship['申请单号']}`);
+  return ship;
+}
+
+async function completeCustomerOrder(actor, recordId, payload) {
+  const rec = await lark.getRecord(TABLES.orders, recordId);
+  if (!rec) throw new Error('订单不存在');
+  const f = rec.fields;
+  if (f['状态'] === ORDER_SHIPPED) throw new Error('该订单已完成发货');
+  if (f['状态'] === ORDER_CANCELED) throw new Error('已取消订单无法发货');
+  let ship;
+  if (f['状态'] === ORDER_PENDING) {
+    ship = await confirmOrderRecord(actor, rec);
+  } else if (f['状态'] === ORDER_CONFIRMED && f['发货单号']) {
+    const ships = await lark.listRecords(TABLES.shipping);
+    const found = ships.find((r) => r.fields['申请单号'] === f['发货单号']);
+    if (!found) throw new Error('关联的发货申请不存在');
+    ship = { record_id: found.record_id, 申请单号: f['发货单号'] };
+  } else {
+    throw new Error('订单状态异常，无法发货');
+  }
+  // 复用已读取的订单记录与刚创建的发货记录，避免发货处理里重复查询
+  await handleShipRequest(actor, ship.record_id, payload, { orderRecord: rec, shipRecord: ship.record });
+  // 一并保存销售信息（客户/合同金额/付款方式等）：不再依赖前端第二次请求，避免提交超时导致销售信息丢失
+  // 发样不涉及销售记录，跳过
+  if (f['订单类型'] !== '样品') {
+    try {
+      await applySalesFromPayload(f, payload, actor.username);
+    } catch (e) { console.error('apply sales on complete failed:', e.message); }
+  }
+  return { ok: true, record_id: ship.record_id, 申请单号: ship['申请单号'] };
+}
+// 把订单/发货提交里的销售信息（客户名称/合同金额/收货信息/付款方式/付款日期）保存到关联销售记录。
+// 关联方式：订单「来源记录ID」→ 销售记录「来源记录ID」；历史订单按 产品+数量+单位+收货地址 匹配未登记记录。
+async function applySalesFromPayload(orderFields, payload, actor) {
+  if (!TABLES.sales || !payload) return null;
+  const keys = ['客户名称', '合同金额', '收货信息', '付款方式', '付款日期'];
+  if (!keys.some((k) => payload[k] !== undefined)) return null;
+  const o = orderFields || {};
+  const rows = await lark.listRecords(TABLES.sales);
+  let salesId = '';
+  const srcId = String(o['来源记录ID'] || '').trim();
+  if (srcId) {
+    const hit = rows.find((r) => String((r.fields || {})['来源记录ID'] || '') === srcId);
+    if (hit) salesId = hit.record_id;
+  }
+  if (!salesId) {
+    const product = String(o['产品名称'] || '').trim();
+    const unit = String(o['单位'] || '').trim();
+    const qty = Number(o['数量']) || 0;
+    const address = String(o['收货地址'] || '').trim();
+    const cands = rows.filter((r) => {
+      const s = r.fields || {};
+      if (String(s['状态'] || '') === '已登记') return false;
+      if (String(s['采购产品名称'] || '').trim() !== product) return false;
+      if (String(s['数量单位'] || '').trim() !== unit) return false;
+      if ((Number(s['采购数量']) || 0) !== qty) return false;
+      if (String(s['收货信息'] || '').trim() !== address) return false;
+      return true;
+    });
+    if (cands.length) salesId = cands[0].record_id;
+  }
+  if (!salesId) return null;
+  const body = {};
+  for (const k of keys) if (payload[k] !== undefined) body[k] = payload[k];
+  await updateSales(salesId, body, actor);
+  return salesId;
+}
+
+async function cancelCustomerOrder(actor, recordId, note) {
+  const rec = await lark.getRecord(TABLES.orders, recordId);
+  if (!rec) throw new Error('订单不存在');
+  const f = rec.fields;
+  if (f['状态'] === ORDER_SHIPPED) throw new Error('已发货订单无法取消');
+  await lark.updateRecord(TABLES.orders, recordId, {
+    状态: ORDER_CANCELED,
+    处理人: actor.display_name,
+    处理时间: nowISO(),
+    备注: String(note || ''),
+  });
+  await audit(actor.username, 'order_cancel', f['订单号'] || recordId, String(note || ''));
+  // 上游订单取消 → 下游联动：已生成的发货申请一并取消；由出库自动生成的销售记录一并清除
+  let shipCanceled = null;
+  let removedSales = 0;
+  const shipNo = String(f['发货单号'] || '').trim();
+  if (shipNo) {
+    try {
+      shipCanceled = await cancelShippingByNo(shipNo, actor.username, '源订单已取消，自动取消');
+    } catch (e) { console.error('cancel linked shipping on order cancel failed:', e.message); }
+  }
+  try {
+    const srcId = String(f['来源记录ID'] || '').trim();
+    if (srcId) {
+      removedSales = await deleteSalesBySource(srcId, actor.username, '源订单已取消，自动清除销售记录');
+    } else {
+      // 历史订单（无来源记录ID）：按 产品+数量+单位+收货地址 匹配尚未填写客户的待处理销售记录
+      const rows = await lark.listRecords(TABLES.sales);
+      const product = String(f['产品名称'] || '').trim();
+      const unit = String(f['单位'] || '').trim();
+      const qty = Number(f['数量']) || 0;
+      const address = String(f['收货地址'] || '').trim();
+      const cands = rows.filter((r) => {
+        const s = r.fields || {};
+        if (String(s['状态'] || '') === '已登记') return false;
+        if (String(s['客户名称'] || '').trim()) return false;
+        if (String(s['采购产品名称'] || '').trim() !== product) return false;
+        if (String(s['数量单位'] || '').trim() !== unit) return false;
+        if ((Number(s['采购数量']) || 0) !== qty) return false;
+        if (String(s['收货信息'] || '').trim() !== address) return false;
+        return true;
+      });
+      for (const r of cands) {
+        // eslint-disable-next-line no-await-in-loop
+        await lark.deleteRecord(TABLES.sales, r.record_id);
+        // eslint-disable-next-line no-await-in-loop
+        await audit(actor.username, 'sales_del', `sales:${r.record_id}`, '源订单已取消，自动清除待处理销售记录');
+        removedSales += 1;
+      }
+    }
+  } catch (e) { console.error('remove linked sales on order cancel failed:', e.message); }
+  return { ok: true, shipCanceled, removedSales };
+}
+
+// 预留：客户凭订单号 + 手机号查询进度
+async function queryCustomerOrder(orderNo, phone) {
+  const rows = await lark.listRecords(TABLES.orders);
+  const rec = rows.find((r) => r.fields['订单号'] === orderNo && r.fields['联系电话'] === phone);
+  if (!rec) return null;
+  const f = rec.fields;
+  const out = {
+    订单号: f['订单号'],
+    订单类型: f['订单类型'],
+    状态: f['状态'],
+    产品名称: f['产品名称'],
+    数量: f['数量'],
+    单位: f['单位'],
+    收货人: f['收货人'],
+    收货地址: f['收货地址'],
+    提交时间: f['提交时间'],
+    发货单号: f['发货单号'] || '',
+  };
+  // 已生成发货单时，带出承运与物流信息
+  if (out.发货单号) {
+    try {
+      const ships = await lark.listRecords(TABLES.shipping);
+      const s = ships.find((x) => x.fields['申请单号'] === out.发货单号);
+      if (s) {
+        out['承运公司'] = s.fields['承运公司'] || '';
+        out['运单号'] = s.fields['运单号'] || '';
+        out['发出地点'] = s.fields['发出地点'] || '';
+        out['发货时间'] = s.fields['处理时间'] || '';
+        out['发货状态'] = s.fields['状态'] || '';
+      }
+    } catch (e) { /* 物流信息读取失败不影响主流程 */ }
+  }
+  return out;
+}
+
+// ================= 氧芙商城（B2B 原料商城） =================
+// 表结构（飞书已创建，字段名与这里保持一致；新增字段需同步两端）
+const SHOP_PRODUCT_FIELDS = [
+  ['商品编号', 1], ['商品名称', 1], ['分类', 1], ['主图', 1], ['图集', 1], ['简介', 1], ['卖点', 1],
+  ['规格', 1], ['包装', 1], ['数量单位', 1], ['起订量', 2], ['排序', 2], ['上架状态', 1], ['库存显示', 1],
+  ['创建时间', 1], ['更新时间', 1],
+];
+const SHOP_PRICE_FIELDS = [['商品编号', 1], ['起订量下限', 2], ['单价', 2], ['客户等级', 1]];
+const SHOP_CUSTOMER_FIELDS = [
+  ['客户编号', 1], ['手机号', 1], ['密码哈希', 1], ['公司名称', 1], ['联系人', 1], ['营业执照', 1],
+  ['审核状态', 1], ['客户等级', 1], ['注册时间', 1], ['审核人', 1], ['审核时间', 1], ['备注', 1], ['地址簿', 1],
+];
+const SHOP_ORDER_FIELDS = [
+  ['订单号', 1], ['客户编号', 1], ['公司名称', 1], ['联系人', 1], ['联系电话', 1], ['收货地址', 1],
+  ['商品摘要', 1], ['商品总额', 2], ['状态', 1], ['备注', 1], ['付款水单', 1], ['水单文件名', 1],
+  ['付款时间', 1], ['发货单号', 1], ['创建时间', 1], ['更新时间', 1],
+];
+const SHOP_ITEM_FIELDS = [['订单号', 1], ['商品编号', 1], ['商品名称', 1], ['规格', 1], ['数量', 2], ['单位', 1], ['单价', 2], ['小计', 2]];
+
+const SHOP_TABLE_META = {
+  shop_products: { name: '商城商品', fields: SHOP_PRODUCT_FIELDS },
+  shop_prices: { name: '商品价格', fields: SHOP_PRICE_FIELDS },
+  shop_customers: { name: '商城客户', fields: SHOP_CUSTOMER_FIELDS },
+  shop_orders: { name: '商城订单', fields: SHOP_ORDER_FIELDS },
+  shop_items: { name: '商城订单明细', fields: SHOP_ITEM_FIELDS },
+};
+// 订单状态：待付款 → 待确认收款 → 已付款 → 已发货 → 已完成 / 已取消
+const SHOP_UNPAID = '待付款';
+const SHOP_PROOF = '待确认收款';
+const SHOP_PAID = '已付款';
+const SHOP_SHIPPED = '已发货';
+const SHOP_DONE = '已完成';
+const SHOP_CANCELED = '已取消';
+const SHOP_CUSTOMER_PENDING = '待审核';
+const SHOP_CUSTOMER_OK = '已通过';
+const SHOP_CUSTOMER_REJECT = '已驳回';
+const SHOP_CUSTOMER_LEVELS = ['普通', 'VIP', '战略客户'];
+
+const shopTablePromises = {};
+// 商城数据表：环境变量优先；缺省时按字典里记录的表 ID 复用，首次访问自动建表（幂等）
+function ensureShopTable(key) {
+  if (TABLES[key]) return Promise.resolve(TABLES[key]);
+  if (!shopTablePromises[key]) {
+    shopTablePromises[key] = (async () => {
+      const meta = SHOP_TABLE_META[key];
+      const saved = TABLES.dict ? await listDict('系统表ID').catch(() => []) : [];
+      const hit = (saved || []).find((v) => String(v).startsWith(`${key}:`));
+      if (hit) {
+        TABLES[key] = String(hit).slice(key.length + 1);
+        return TABLES[key];
+      }
+      const res = await lark.createTable(meta.name, meta.fields.map(([field_name, type]) => ({ field_name, type })));
+      if (!res.table_id) throw new Error('未返回 table_id');
+      TABLES[key] = res.table_id;
+      if (TABLES.dict) await addDict('系统表ID', `${key}:${res.table_id}`, 'system').catch(() => {});
+      return TABLES[key];
+    })().catch((e) => {
+      shopTablePromises[key] = null;
+      throw new Error(`商城数据表初始化失败（${SHOP_TABLE_META[key].name}）：${e.message}`);
+    });
+  }
+  return shopTablePromises[key];
+}
+async function ensureShopTables() {
+  await Promise.all(Object.keys(SHOP_TABLE_META).map((k) => ensureShopTable(k)));
+}
+
+function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function genShopOrderNo() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const stamp = d.toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  return `SM${stamp}${String(Math.floor(Math.random() * 900) + 100)}`;
+}
+function genShopCustomerNo() {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const stamp = d.toISOString().replace(/[-:TZ.]/g, '').slice(2, 8);
+  return `C${stamp}${String(Math.floor(Math.random() * 900) + 100)}`;
+}
+function genShopProductNo(rows) {
+  const used = (rows || []).map((r) => String(r.fields['商品编号'] || '')).filter((v) => /^SP\d+$/.test(v));
+  const max = used.reduce((m, v) => Math.max(m, Number(v.slice(2)) || 0), 0);
+  return `SP${String(max + 1).padStart(4, '0')}`;
+}
+// 多值文本（卖点/图集/地址簿）统一用 JSON 存，手工在飞书里编辑时也支持换行/逗号分隔
+function parseShopList(v) {
+  // 前端有时直接提交数组（地址簿/卖点），此时原样保留，避免数组被当成字符串拆坏
+  if (Array.isArray(v)) return v.map((x) => String(x)).filter(Boolean);
+  const s = String(v || '').trim();
+  if (!s) return [];
+  if (s.startsWith('[')) {
+    try {
+      const a = JSON.parse(s);
+      return Array.isArray(a) ? a.map((x) => String(x)).filter(Boolean) : [];
+    } catch (_) { return []; }
+  }
+  return s.split(/[\n,，;；]+/).map((x) => x.trim()).filter(Boolean);
+}
+function shopTiersOfLevel(tiers, level) {
+  const lv = String(level || '').trim();
+  const list = (tiers || []).filter((t) => !t.level || t.level === lv);
+  return (list.length ? list : (tiers || []).filter((t) => !t.level)).slice().sort((a, b) => a.min - b.min);
+}
+// 阶梯价：取「起订量下限 ≤ 购买量」中最高的那一档；不足最小档时用最小档
+function shopTierPrice(tiers, qty, level) {
+  const list = shopTiersOfLevel(tiers, level);
+  let hit = null;
+  for (const t of list) if (qty >= t.min) hit = t;
+  return hit || list[0] || null;
+}
+function shopProductOfRow(r, tiers) {
+  const f = r.fields || {};
+  return {
+    id: r.record_id,
+    code: String(f['商品编号'] || ''),
+    name: String(f['商品名称'] || ''),
+    category: String(f['分类'] || ''),
+    image: String(f['主图'] || ''),
+    gallery: parseShopList(f['图集']),
+    intro: String(f['简介'] || ''),
+    selling: parseShopList(f['卖点']),
+    spec: String(f['规格'] || ''),
+    pack: String(f['包装'] || ''),
+    unit: String(f['数量单位'] || ''),
+    minQty: Number(f['起订量']) || 1,
+    sort: Number(f['排序']) || 0,
+    status: String(f['上架状态'] || '上架'),
+    stockMode: String(f['库存显示'] || '自动'),
+    tiers: tiers || [],
+    createdAt: String(f['创建时间'] || ''),
+    updatedAt: String(f['更新时间'] || ''),
+  };
+}
+// 商品目录（含阶梯价）：价格按客户等级过滤后再给前端
+async function loadShopCatalog() {
+  await ensureShopTables();
+  const [pRows, priceRows] = await Promise.all([
+    lark.listRecords(TABLES.shop_products),
+    lark.listRecords(TABLES.shop_prices),
+  ]);
+  const tierMap = new Map();
+  for (const r of priceRows) {
+    const f = r.fields || {};
+    const code = String(f['商品编号'] || '').trim();
+    const price = Number(f['单价']) || 0;
+    if (!code || !(price > 0)) continue;
+    const tier = { min: Number(f['起订量下限']) || 1, price: round2(price), level: String(f['客户等级'] || '').trim() };
+    if (!tierMap.has(code)) tierMap.set(code, []);
+    tierMap.get(code).push(tier);
+  }
+  for (const arr of tierMap.values()) arr.sort((a, b) => a.min - b.min);
+  return pRows
+    .map((r) => shopProductOfRow(r, tierMap.get(String(r.fields['商品编号'] || '').trim()) || []))
+    .filter((p) => p.code || p.name);
+}
+// 现货判断：用现有库存聚合（保税仓+上海仓+补充仓 同产品现存 kg>0）
+async function shopStockMap() {
+  try {
+    const stats = await getStatsByLocation();
+    const m = new Map();
+    for (const s of stats) {
+      const name = String(s['产品名称'] || '').trim();
+      if (!name) continue;
+      m.set(name, round3((m.get(name) || 0) + (Number(s['现存kg']) || 0)));
+    }
+    return m;
+  } catch (e) {
+    console.error('shop stock map failed:', e.message);
+    return new Map();
+  }
+}
+// 对外商品结构：未登录（withPrice=false）不返回任何价格信息
+function shopProductOut(p, opts) {
+  const withPrice = !!(opts && opts.withPrice);
+  const stock = (opts && opts.stock) || new Map();
+  const inStock = p.stockMode && p.stockMode !== '自动' ? /现货/.test(p.stockMode) : (stock.get(p.name) || 0) > 0;
+  const out = {
+    id: p.id,
+    code: p.code,
+    name: p.name,
+    category: p.category,
+    image: p.image,
+    gallery: p.gallery,
+    intro: p.intro,
+    selling: p.selling,
+    spec: p.spec,
+    pack: p.pack,
+    unit: p.unit,
+    minQty: p.minQty,
+    sort: p.sort,
+    status: p.status,
+    inStock,
+    stockText: p.stockMode && p.stockMode !== '自动' ? p.stockMode : (inStock ? '现货' : '预订'),
+    priceVisible: withPrice,
+    priceFrom: withPrice && p.tiers.length ? p.tiers[0].price : null,
+    tiers: withPrice ? shopTiersOfLevel(p.tiers, opts.level) : [],
+  };
+  return out;
+}
+async function listShopProducts(opts) {
+  const catalog = await loadShopCatalog();
+  const list = catalog.filter((p) => p.status !== '下架');
+  const stock = await shopStockMap();
+  const out = list.map((p) => shopProductOut(p, { withPrice: opts && opts.withPrice, level: opts && opts.level, stock }));
+  return out.sort((a, b) => (a.sort - b.sort) || String(a.name).localeCompare(String(b.name), 'zh'));
+}
+async function getShopProduct(id, opts) {
+  const catalog = await loadShopCatalog();
+  const p = catalog.find((x) => x.id === String(id || ''));
+  if (!p || p.status === '下架') return null;
+  const stock = await shopStockMap();
+  return shopProductOut(p, { withPrice: opts && opts.withPrice, level: opts && opts.level, stock });
+}
+
+// ---------- 商城客户（注册 / 登录 / 资料） ----------
+function shopCustomerOut(rec) {
+  const f = rec.fields || {};
+  return {
+    id: rec.record_id,
+    code: String(f['客户编号'] || ''),
+    phone: String(f['手机号'] || ''),
+    company: String(f['公司名称'] || ''),
+    contact: String(f['联系人'] || ''),
+    license: String(f['营业执照'] || ''),
+    status: String(f['审核状态'] || ''),
+    level: String(f['客户等级'] || '普通'),
+    note: String(f['备注'] || ''),
+    createdAt: String(f['注册时间'] || ''),
+    addresses: parseShopList(f['地址簿']),
+  };
+}
+async function shopRegister(payload) {
+  await ensureShopTables();
+  const phone = String(payload['手机号'] || '').trim();
+  const password = String(payload['密码'] || '');
+  const company = String(payload['公司名称'] || '').trim();
+  const contact = String(payload['联系人'] || '').trim();
+  const license = String(payload['营业执照'] || '').trim();
+  if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error('请填写正确的 11 位手机号码');
+  if (password.length < 6) throw new Error('密码至少 6 位');
+  if (company.length < 2) throw new Error('请填写公司名称');
+  if (!contact) throw new Error('请填写联系人');
+  const rows = await lark.listRecords(TABLES.shop_customers);
+  if (rows.some((r) => String(r.fields['手机号'] || '').trim() === phone)) {
+    throw new Error('该手机号已注册，请直接登录');
+  }
+  const rec = await lark.createRecord(TABLES.shop_customers, {
+    客户编号: genShopCustomerNo(),
+    手机号: phone,
+    密码哈希: hashPassword(password),
+    公司名称: company,
+    联系人: contact,
+    营业执照: license,
+    审核状态: SHOP_CUSTOMER_PENDING,
+    客户等级: '普通',
+    注册时间: nowISO(),
+    地址簿: '[]',
+  });
+  await Promise.all([
+    notifyUsersWithPerm('shop', {
+      类型: '商城客户',
+      标题: `新客户注册 ${company}`,
+      内容: `${company}（联系人 ${contact}，手机 ${phone}）提交了商城注册申请，请审核。`,
+      关联单号: phone,
+      关联记录ID: rec.record_id,
+    }),
+    audit('shop_register', 'shop_customer', phone, company),
+  ]);
+  return { ok: true, 客户编号: rec.fields['客户编号'], 状态: SHOP_CUSTOMER_PENDING };
+}
+async function shopLogin(phone, password) {
+  await ensureShopTables();
+  const p = String(phone || '').trim();
+  const rows = await lark.listRecords(TABLES.shop_customers);
+  const rec = rows.find((r) => String(r.fields['手机号'] || '').trim() === p);
+  if (!rec || !verifyPassword(String(password || ''), rec.fields['密码哈希'])) {
+    throw new Error('手机号或密码错误');
+  }
+  const status = String(rec.fields['审核状态'] || '');
+  if (status === SHOP_CUSTOMER_PENDING) throw new Error('账号正在审核中，通过后即可登录');
+  if (status === SHOP_CUSTOMER_REJECT) throw new Error('注册申请未通过审核，请联系业务经理');
+  return shopCustomerOut(rec);
+}
+async function getShopCustomer(recordId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_customers, recordId);
+  if (!rec) return null;
+  return shopCustomerOut(rec);
+}
+async function updateShopProfile(recordId, body) {
+  await ensureShopTables();
+  const fields = {};
+  if (body['公司名称'] !== undefined) {
+    const v = String(body['公司名称'] || '').trim();
+    if (v.length < 2) throw new Error('请填写公司名称');
+    fields['公司名称'] = v;
+  }
+  if (body['联系人'] !== undefined) fields['联系人'] = String(body['联系人'] || '').trim();
+  if (body['营业执照'] !== undefined) fields['营业执照'] = String(body['营业执照'] || '').trim();
+  if (body['地址簿'] !== undefined) fields['地址簿'] = JSON.stringify(parseShopList(body['地址簿']));
+  if (!Object.keys(fields).length) return { ok: true };
+  await lark.updateRecord(TABLES.shop_customers, recordId, fields);
+  return { ok: true };
+}
+async function changeShopPassword(recordId, oldPwd, newPwd) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_customers, recordId);
+  if (!rec) throw new Error('账号不存在');
+  if (!verifyPassword(String(oldPwd || ''), rec.fields['密码哈希'])) throw new Error('原密码不正确');
+  if (String(newPwd || '').length < 6) throw new Error('新密码至少 6 位');
+  await lark.updateRecord(TABLES.shop_customers, recordId, { 密码哈希: hashPassword(String(newPwd)) });
+  return { ok: true };
+}
+
+// ---------- 商城订单（客户侧） ----------
+async function listShopOrders(customerCode) {
+  await ensureShopTables();
+  const rows = await lark.listRecords(TABLES.shop_orders);
+  return rows
+    .filter((r) => String(r.fields['客户编号'] || '') === String(customerCode || ''))
+    .sort((a, b) => String(b.fields['创建时间']).localeCompare(String(a.fields['创建时间'])));
+}
+async function listShopItems(orderNos, separateOrders) {
+  await ensureShopTables();
+  const rows = await lark.listRecords(TABLES.shop_items);
+  const need = new Set((orderNos || []).map(String));
+  const items = rows.filter((r) => (separateOrders ? need.has(String(r.fields['订单号'] || '')) : true));
+  const map = new Map();
+  for (const r of items) {
+    const f = r.fields || {};
+    const no = String(f['订单号'] || '');
+    if (!map.has(no)) map.set(no, []);
+    map.get(no).push({
+      id: r.record_id,
+      code: String(f['商品编号'] || ''),
+      name: String(f['商品名称'] || ''),
+      spec: String(f['规格'] || ''),
+      qty: Number(f['数量']) || 0,
+      unit: String(f['单位'] || ''),
+      price: Number(f['单价']) || 0,
+      subtotal: Number(f['小计']) || 0,
+    });
+  }
+  return map;
+}
+function shopOrderOut(rec, items) {
+  const f = rec.fields || {};
+  return {
+    id: rec.record_id,
+    no: String(f['订单号'] || ''),
+    customerCode: String(f['客户编号'] || ''),
+    company: String(f['公司名称'] || ''),
+    contact: String(f['联系人'] || ''),
+    phone: String(f['联系电话'] || ''),
+    address: String(f['收货地址'] || ''),
+    summary: String(f['商品摘要'] || ''),
+    total: round2(f['商品总额']),
+    status: String(f['状态'] || ''),
+    note: String(f['备注'] || ''),
+    hasProof: !!String(f['付款水单'] || ''),
+    proofFileName: String(f['水单文件名'] || ''),
+    paidAt: String(f['付款时间'] || ''),
+    shipNo: String(f['发货单号'] || ''),
+    createdAt: String(f['创建时间'] || ''),
+    updatedAt: String(f['更新时间'] || ''),
+    items: items || [],
+  };
+}
+async function getShopOrder(orderId, customerCode) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) return null;
+  if (customerCode !== undefined && String(rec.fields['客户编号'] || '') !== String(customerCode)) return null;
+  const map = await listShopItems([rec.fields['订单号']], true);
+  return shopOrderOut(rec, map.get(String(rec.fields['订单号'] || '')) || []);
+}
+// 我的订单列表（带商品明细）
+async function shopOrdersWithItems(customerCode) {
+  const rows = await listShopOrders(customerCode);
+  const map = await listShopItems(rows.map((r) => r.fields['订单号']), true);
+  return rows.map((r) => shopOrderOut(r, map.get(String(r.fields['订单号'] || '')) || []));
+}
+// 读取付款水单文件（客户只能读自己的订单）
+async function readShopProof(orderId, customerCode) {
+  const order = await getShopOrder(orderId, customerCode);
+  if (!order || !order.hasProof) return null;
+  const info = await getShopProof(orderId);
+  if (!info) return null;
+  const buf = await lark.downloadMedia(info.token);
+  return { name: info.name, buf };
+}
+async function createShopOrder(customer, payload) {
+  await ensureShopTables();
+  if (String(customer.status || '') !== SHOP_CUSTOMER_OK) throw new Error('账号尚未通过审核，暂不能下单');
+  const receiver = String(payload['收货人'] || '').trim();
+  const phone = String(payload['联系电话'] || '').trim();
+  const address = String(payload['收货地址'] || '').trim();
+  const note = String(payload['备注'] || '').trim();
+  if (!receiver) throw new Error('请填写收货人');
+  if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error('请填写正确的 11 位手机号码');
+  if (address.length < 5) throw new Error('请填写完整的收货地址');
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  if (!items.length) throw new Error('购物车是空的，请先选择商品');
+
+  const catalog = await loadShopCatalog();
+  const level = String(customer.level || '');
+  const lines = [];
+  for (const it of items) {
+    const p = catalog.find((x) => x.id === String(it.id || '') || (it.code && x.code === String(it.code)));
+    if (!p || p.status === '下架') throw new Error('商品已下架或不存在，请刷新后重试');
+    const qty = Math.floor(Number(it.qty) || 0);
+    if (qty <= 0) throw new Error(`「${p.name}」数量不正确`);
+    if (qty < p.minQty) throw new Error(`「${p.name}」起订量为 ${p.minQty}${p.unit}`);
+    const tier = shopTierPrice(p.tiers, qty, level);
+    if (!tier || !(tier.price > 0)) throw new Error(`「${p.name}」暂未开放价格，请联系业务经理`);
+    lines.push({
+      订单号: '',
+      商品编号: p.code,
+      商品名称: p.name,
+      规格: p.spec,
+      数量: qty,
+      单位: p.unit,
+      单价: tier.price,
+      小计: round2(tier.price * qty),
+    });
+  }
+  const total = round2(lines.reduce((s, l) => s + l.小计, 0));
+  const orderNo = genShopOrderNo();
+  const summary = lines.map((l) => `${l.商品名称}×${l.数量}${l.单位}`).join('；');
+  const rec = await lark.createRecord(TABLES.shop_orders, {
+    订单号: orderNo,
+    客户编号: String(customer.code || ''),
+    公司名称: String(customer.company || ''),
+    联系人: receiver,
+    联系电话: phone,
+    收货地址: address,
+    商品摘要: summary,
+    商品总额: total,
+    状态: SHOP_UNPAID,
+    备注: note,
+    创建时间: nowISO(),
+    更新时间: nowISO(),
+  });
+  // 订单、明细、通知、日志互不依赖：并行写入，避免串行等待把下单拖到十几秒
+  await Promise.all([
+    lark.batchCreate(TABLES.shop_items, lines.map((l) => ({ ...l, 订单号: orderNo }))),
+    notifyUsersWithPerm('shop', {
+      类型: '商城订单',
+      标题: `新商城订单 ${orderNo}`,
+      内容: `${customer.company || ''} 下单：${summary}，合计 ¥${total}，联系人 ${receiver} ${phone}。`,
+      关联单号: orderNo,
+      关联记录ID: rec.record_id,
+    }),
+    audit('shop_customer', 'shop_order', orderNo, `${customer.company || ''} ¥${total}`),
+  ]);
+  return { ok: true, id: rec.record_id, 订单号: orderNo, 金额: total };
+}
+// 客户上传付款水单（原始文件字节流）
+async function uploadShopProof(customerCode, orderId, fileName, buf, contentType) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  if (String(rec.fields['客户编号'] || '') !== String(customerCode)) throw new Error('订单不存在');
+  const status = String(rec.fields['状态'] || '');
+  if (status !== SHOP_UNPAID && status !== SHOP_PROOF) throw new Error('该订单当前状态无需上传付款凭证');
+  const fileToken = await lark.uploadMedia(fileName, buf, contentType);
+  await lark.updateRecord(TABLES.shop_orders, orderId, {
+    付款水单: fileToken,
+    水单文件名: fileName,
+    状态: SHOP_PROOF,
+    更新时间: nowISO(),
+  });
+  await Promise.all([
+    notifyUsersWithPerm('shop', {
+      类型: '商城订单',
+      标题: `客户已上传水单 ${rec.fields['订单号'] || ''}`,
+      内容: `${rec.fields['公司名称'] || ''} 已上传付款水单，请核对到账后确认收款。`,
+      关联单号: String(rec.fields['订单号'] || ''),
+      关联记录ID: orderId,
+    }),
+    audit('shop_customer', 'shop_proof', String(rec.fields['订单号'] || orderId), fileName),
+  ]);
+  return { ok: true };
+}
+async function getShopProof(orderId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) return null;
+  const token = String(rec.fields['付款水单'] || '');
+  if (!token) return null;
+  return { token, name: String(rec.fields['水单文件名'] || '付款水单'), orderNo: String(rec.fields['订单号'] || '') };
+}
+async function cancelShopOrderByCustomer(customerCode, orderId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  if (String(rec.fields['客户编号'] || '') !== String(customerCode)) throw new Error('订单不存在');
+  const status = String(rec.fields['状态'] || '');
+  if (status !== SHOP_UNPAID && status !== SHOP_PROOF) throw new Error('已进入发货流程的订单无法自行取消，请联系业务经理');
+  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_CANCELED, 更新时间: nowISO() });
+  await audit('shop_customer', 'shop_order_cancel', String(rec.fields['订单号'] || orderId), '');
+  return { ok: true };
+}
+
+// ---------- 商城后台（商品 / 订单 / 客户） ----------
+async function adminListShopProducts() {
+  const catalog = await loadShopCatalog();
+  const stock = await shopStockMap();
+  const out = catalog.map((p) => ({
+    ...shopProductOut(p, { withPrice: true, stock }),
+    tiers: p.tiers,
+    stockMode: p.stockMode,
+  }));
+  return out.sort((a, b) => (a.sort - b.sort) || String(a.name).localeCompare(String(b.name), 'zh'));
+}
+function shopProductFields(body) {
+  const fields = {};
+  const textKeys = ['商品名称', '分类', '主图', '简介', '规格', '包装', '数量单位', '上架状态', '库存显示'];
+  for (const k of textKeys) if (body[k] !== undefined) fields[k] = String(body[k] || '').trim();
+  if (body['图集'] !== undefined) fields['图集'] = JSON.stringify(parseShopList(body['图集']));
+  if (body['卖点'] !== undefined) fields['卖点'] = JSON.stringify(parseShopList(body['卖点']));
+  if (body['起订量'] !== undefined) fields['起订量'] = Math.max(1, Number(body['起订量']) || 1);
+  if (body['排序'] !== undefined) fields['排序'] = Number(body['排序']) || 0;
+  if (fields['商品名称'] !== undefined && !fields['商品名称']) throw new Error('请填写商品名称');
+  if (fields['数量单位'] !== undefined && !fields['数量单位']) throw new Error('请填写数量单位（如 袋/包/箱）');
+  return fields;
+}
+// 阶梯价：先删掉该商品旧价格再批量写入，保证编辑后价格表只留当前档位
+async function saveShopPrices(code, tiers) {
+  if (!Array.isArray(tiers)) return;
+  const rows = await lark.listRecords(TABLES.shop_prices);
+  const old = rows.filter((r) => String(r.fields['商品编号'] || '').trim() === String(code));
+  if (old.length) await lark.batchDelete(TABLES.shop_prices, old.map((r) => r.record_id));
+  const list = tiers
+    .map((t) => ({ min: Math.max(1, Number(t.min) || 1), price: round2(Number(t.price) || 0), level: String(t.level || '').trim() }))
+    .filter((t) => t.price > 0);
+  if (list.length) {
+    await lark.batchCreate(TABLES.shop_prices, list.map((t) => ({
+      商品编号: code, 起订量下限: t.min, 单价: t.price, 客户等级: t.level,
+    })));
+  }
+}
+async function adminSaveShopProduct(actor, id, body) {
+  await ensureShopTables();
+  const fields = shopProductFields(body || {});
+  if (id) {
+    fields['更新时间'] = nowISO();
+    await lark.updateRecord(TABLES.shop_products, id, fields);
+    const rec = await lark.getRecord(TABLES.shop_products, id);
+    if (body && body['价格'] !== undefined) await saveShopPrices(String(rec.fields['商品编号'] || ''), body['价格']);
+    await audit(actor.username, 'shop_product_update', String(rec.fields['商品名称'] || id), '');
+    return { ok: true, id };
+  }
+  if (!fields['商品名称']) throw new Error('请填写商品名称');
+  if (!fields['数量单位']) throw new Error('请填写数量单位（如 袋/包/箱）');
+  const rows = await lark.listRecords(TABLES.shop_products);
+  fields['商品编号'] = genShopProductNo(rows);
+  fields['上架状态'] = fields['上架状态'] || '上架';
+  fields['库存显示'] = fields['库存显示'] || '自动';
+  fields['创建时间'] = nowISO();
+  fields['更新时间'] = nowISO();
+  const rec = await lark.createRecord(TABLES.shop_products, fields);
+  if (body && body['价格'] !== undefined) await saveShopPrices(fields['商品编号'], body['价格']);
+  await audit(actor.username, 'shop_product_create', fields['商品名称'], fields['商品编号']);
+  return { ok: true, id: rec.record_id, 商品编号: fields['商品编号'] };
+}
+async function adminDeleteShopProduct(actor, id) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_products, id);
+  if (!rec) throw new Error('商品不存在');
+  const code = String(rec.fields['商品编号'] || '');
+  await lark.deleteRecord(TABLES.shop_products, id);
+  if (code) await saveShopPrices(code, []);
+  await audit(actor.username, 'shop_product_delete', String(rec.fields['商品名称'] || id), code);
+  return { ok: true };
+}
+async function adminListShopOrders() {
+  await ensureShopTables();
+  const rows = await lark.listRecords(TABLES.shop_orders);
+  const map = await listShopItems(rows.map((r) => r.fields['订单号']), true);
+  return rows
+    .sort((a, b) => String(b.fields['创建时间']).localeCompare(String(a.fields['创建时间'])))
+    .map((r) => shopOrderOut(r, map.get(String(r.fields['订单号'] || '')) || []));
+}
+async function adminConfirmShopPayment(actor, orderId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  const status = String(rec.fields['状态'] || '');
+  if (status !== SHOP_PROOF && status !== SHOP_UNPAID) throw new Error('该订单当前状态无法确认收款');
+  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_PAID, 付款时间: nowISO(), 更新时间: nowISO() });
+  await audit(actor.username, 'shop_confirm_payment', String(rec.fields['订单号'] || orderId), `¥${round2(rec.fields['商品总额'])}`);
+  return { ok: true };
+}
+// 转发货：逐条明细生成发货申请（复用现有发货链路：待处理发货需求 → 发货 → 出库扣库存）
+async function adminShipShopOrder(actor, orderId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  const status = String(rec.fields['状态'] || '');
+  if (status !== SHOP_PAID) throw new Error('只有「已付款」的订单可以转发货');
+  const f = rec.fields;
+  const map = await listShopItems([f['订单号']], true);
+  const items = map.get(String(f['订单号'] || '')) || [];
+  if (!items.length) throw new Error('订单没有商品明细，无法转发货');
+  const receive = [f['联系人'], f['联系电话'], f['收货地址']].filter(Boolean).join(' ');
+  // 多商品订单：各商品发货申请并行创建，避免逐条串行拖慢后台操作
+  const ships = await Promise.all(items.map((it) => createShipRequest(actor, {
+    产品名称: it.name,
+    数量: it.qty,
+    单位: it.unit,
+    客户名称: f['公司名称'] || '',
+    用途: '销售',
+    收货信息: receive,
+    申请类型: '采购发货',
+  })));
+  const shipNos = ships.map((s) => s['申请单号']);
+  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_SHIPPED, 发货单号: shipNos.join(','), 更新时间: nowISO() });
+  await audit(actor.username, 'shop_ship', String(f['订单号'] || orderId), shipNos.join(','));
+  return { ok: true, 发货单号: shipNos.join(',') };
+}
+async function adminFinishShopOrder(actor, orderId) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  if (String(rec.fields['状态'] || '') !== SHOP_SHIPPED) throw new Error('只有「已发货」的订单可以标记完成');
+  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_DONE, 更新时间: nowISO() });
+  await audit(actor.username, 'shop_order_done', String(rec.fields['订单号'] || orderId), '');
+  return { ok: true };
+}
+async function adminCancelShopOrder(actor, orderId, note) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_orders, orderId);
+  if (!rec) throw new Error('订单不存在');
+  const status = String(rec.fields['状态'] || '');
+  if (status === SHOP_SHIPPED || status === SHOP_DONE) throw new Error('已发货/已完成的订单无法取消');
+  await lark.updateRecord(TABLES.shop_orders, orderId, {
+    状态: SHOP_CANCELED,
+    备注: String(note || rec.fields['备注'] || ''),
+    更新时间: nowISO(),
+  });
+  await audit(actor.username, 'shop_order_cancel', String(rec.fields['订单号'] || orderId), String(note || ''));
+  return { ok: true };
+}
+async function adminListShopCustomers() {
+  await ensureShopTables();
+  const rows = await lark.listRecords(TABLES.shop_customers);
+  return rows
+    .sort((a, b) => String(b.fields['注册时间']).localeCompare(String(a.fields['注册时间'])))
+    .map(shopCustomerOut);
+}
+async function adminReviewShopCustomer(actor, id, approve, note) {
+  await ensureShopTables();
+  const rec = await lark.getRecord(TABLES.shop_customers, id);
+  if (!rec) throw new Error('客户不存在');
+  const fields = {
+    审核状态: approve ? SHOP_CUSTOMER_OK : SHOP_CUSTOMER_REJECT,
+    审核人: actor.display_name || actor.username,
+    审核时间: nowISO(),
+  };
+  if (note !== undefined) fields['备注'] = String(note || '');
+  await lark.updateRecord(TABLES.shop_customers, id, fields);
+  await audit(actor.username, approve ? 'shop_customer_approve' : 'shop_customer_reject', String(rec.fields['公司名称'] || id), String(rec.fields['手机号'] || ''));
+  return { ok: true };
+}
+async function adminUpdateShopCustomer(actor, id, body) {
+  await ensureShopTables();
+  const fields = {};
+  if (body['客户等级'] !== undefined) fields['客户等级'] = String(body['客户等级'] || '普通');
+  if (body['备注'] !== undefined) fields['备注'] = String(body['备注'] || '');
+  if (body['新密码'] !== undefined && String(body['新密码'] || '')) {
+    if (String(body['新密码']).length < 6) throw new Error('新密码至少 6 位');
+    fields['密码哈希'] = hashPassword(String(body['新密码']));
+  }
+  if (!Object.keys(fields).length) return { ok: true };
+  await lark.updateRecord(TABLES.shop_customers, id, fields);
+  await audit(actor.username, 'shop_customer_update', id, Object.keys(fields).join(','));
+  return { ok: true };
+}
+
+module.exports = {
+  TABLES,
+  PERMISSIONS,
+  ALL_PERM_KEYS,
+  SUPER_USERNAME,
+  listTable,
+  createRow,
+  listSales,
+  updateSales,
+  uploadSalesAgreement,
+  listProduction,
+  updateProduction,
+  updateProductionFull,
+  completeProduction,
+  mergeProductionItems,
+  splitProductionOrder,
+  updateRow,
+  deleteRow,
+  batchCreateRows,
+  clearTable,
+  clearBusinessData,
+  findUser,
+  getAuthByUsername,
+  getPerms,
+  isSuperUser,
+  seedUsers,
+  changePassword,
+  pickup,
+  createPickupRows,
+  getBondedStock,
+  getShanghaiStock,
+  getSuppStock,
+  getStatsByLocation,
+  getPackaging,
+  getFlowCheck,
+  listDict,
+  addDict,
+  removeDict,
+  repairSourceDictAndInbounds,
+  repairSubtotals,
+  audit,
+  listRegistrations,
+  createRegistration,
+  approveRegistration,
+  rejectRegistration,
+  listUsers,
+  createUser,
+  updateUser,
+  updateUserPerms,
+  deleteUser,
+  requestPasswordReset,
+  confirmPasswordReset,
+  createNotification,
+  listNotifications,
+  markNotificationRead,
+  clearNotifications,
+  createShipRequest,
+  listShipRequests,
+  handleShipRequest,
+  updateShipFields,
+  getStats,
+  listProductNames,
+  getSalesSummary,
+  getCustomerShipments,
+  createCustomerOrder,
+  listCustomerOrders,
+  confirmCustomerOrder,
+  completeCustomerOrder,
+  cancelCustomerOrder,
+  queryCustomerOrder,
+  // 氧芙商城
+  ensureShopTables,
+  listShopProducts,
+  getShopProduct,
+  shopRegister,
+  shopLogin,
+  getShopCustomer,
+  updateShopProfile,
+  changeShopPassword,
+  listShopOrders,
+  getShopOrder,
+  shopOrdersWithItems,
+  readShopProof,
+  createShopOrder,
+  uploadShopProof,
+  getShopProof,
+  cancelShopOrderByCustomer,
+  adminListShopProducts,
+  adminSaveShopProduct,
+  adminDeleteShopProduct,
+  adminListShopOrders,
+  adminConfirmShopPayment,
+  adminShipShopOrder,
+  adminFinishShopOrder,
+  adminCancelShopOrder,
+  adminListShopCustomers,
+  adminReviewShopCustomer,
+  adminUpdateShopCustomer,
+};
