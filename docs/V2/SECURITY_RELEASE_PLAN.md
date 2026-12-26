@@ -1,6 +1,31 @@
 # 安全整改发布方案（SECURITY_RELEASE_PLAN）
 
-日期：2026-12-26 ｜ 分支：`release/security-t0` ｜ 状态：**仅发布准备，未部署生产；待负责人批准后执行**
+日期：2026-12-26 ｜ 分支：`release/security-t0` ｜ 状态：**已按本方案完成生产发布（2026-12-26），线上回归通过**
+
+## 0. 发布执行记录（2026-12-26）
+
+| 项 | 内容 |
+|---|---|
+| 首次部署 | `dep_6b2f57990960da255995ba91`（构建成功，但打包时误排除子目录 `index.html`，`/shop`、`/app` 返回 404） |
+| 修正部署 | `dep_6b2f582f16179bad23147362`（补齐全部入口页，构建成功）— **当前线上版本** |
+| 生产环境变量 | 新增 `NODE_ENV=production`、`CORS_ORIGINS=https://cocoacai.traesite.cn`、`TRUST_PROXY=1`；`JWT_SECRET` 已轮换为 64 位随机串 |
+| 影响 | 所有旧登录态失效，工作台与商城客户需重新登录；密码不变 |
+
+线上回归结果（curl/Node 实测）：
+
+| 项目 | 结果 |
+|---|---|
+| `/api/health` | 200 `{"ok":true}` |
+| `/`、`/shop`、`/app`、`/app/order.html` | 200（修正版后全部正常） |
+| 安全响应头 | 含 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy` |
+| CORS | 非白名单 Origin 无放行头；白名单 Origin 正确返回 |
+| 登录（超管） | 200，`is_super=true`，14 项权限 |
+| 登录限流 | 连续 5 次错误后第 6 次返回 429「请 10 分钟后再试」 |
+| 上传校验 | 伪装 `.jpg` → 拒绝（无法识别内容）；`.exe` → 拒绝；合法 jpg 通过校验（后续因测试记录不存在报飞书记录错误，属预期） |
+| 商城价格 | 未登录返回 `priceVisible=false`、`priceFrom=null`、`tiers=[]`，无价格泄露 |
+| 业务数据接口 | `/api/bonded`(16)、`/api/bonded-stock`(10)、`/api/orders`(10)、`/api/shipping`(6)、`/api/sales-records`(5)、`/api/admin/shop/products`(1) 全部 200 |
+
+后续待办：`github.com` 直连恢复后，用 `git fetch origin && git reset --soft origin/main` 消除本地与远程的提交号差异（需负责人确认）。
 
 ## 1. 发布内容
 

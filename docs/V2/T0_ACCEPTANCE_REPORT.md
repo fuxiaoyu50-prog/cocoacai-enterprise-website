@@ -71,3 +71,10 @@
 - 安全发布准备已完成（未部署）：`SECURITY_RELEASE_PLAN.md`、`PUBLIC_REPOSITORY_SECURITY_REPORT.md`，工作分支 `release/security-t0`。
 - 云资源方案：`CLOUD_INFRASTRUCTURE_PLAN.md`（未采购）。
 - 阶段汇总：`PHASE_0_EXECUTION_REPORT.md`。负责人已确认：PostgreSQL、仓库 Public、安全整改优先部署（待窗口）、云资源暂不采购、T1 待 T0.8 复审后启动。
+
+## 发布状态（2026-12-26 已上线）
+
+- 生产已发布安全整改：当前版本 `dep_6b2f582f16179bad23147362`（首次 `dep_6b2f57990960da255995ba91` 因打包误排除子目录入口页已修正）。
+- 线上验证：健康检查、三大入口页、安全响应头、CORS 白名单、超管登录、登录限流（第 6 次 429）、上传真实签名校验、商城价格隐藏、核心业务接口读取 —— 全部通过。
+- 全员登录态已因 JWT 密钥轮换失效，需重新登录（密码不变）。
+- 详见 `SECURITY_RELEASE_PLAN.md` 第 0 节。
