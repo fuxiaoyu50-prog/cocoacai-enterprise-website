@@ -40,14 +40,23 @@ check_tools() {
 }
 
 table_counts() {
-  # 输出 "表名 行数"，用于备份前后一致性比对
+  # 输出 "表名 行数"，用于备份前后一致性比对。
+  # 注意：Windows 上 psql 输出带 \r，必须剥掉，否则表名会被污染成 "t\r"；
+  # 同时逐一校验行数必须是纯数字，任何一个统计失败都要中断，不能让「两边一样地失败」被当成一致。
   local db="$1"
-  psql -d "$db" -tA -F' ' -c "
+  local tables t n
+  tables="$(psql -v ON_ERROR_STOP=1 -d "$db" -tA -c "
     select relname from pg_stat_user_tables order by relname
-  " | while read -r t; do
+  " | tr -d '\r')"
+  [ -n "$tables" ] || die "数据库 ${db} 中没有业务表，无法比对（是否连错库？）"
+  while IFS= read -r t; do
     [ -n "$t" ] || continue
-    printf '%s %s\n' "$t" "$(psql -d "$db" -tAc "select count(*) from \"$t\"")"
-  done
+    n="$(psql -v ON_ERROR_STOP=1 -d "$db" -tA -c "select count(*) from \"$t\"" | tr -d '\r')"
+    case "$n" in
+      ''|*[!0-9]*) die "统计表 ${t} 行数失败（返回：${n}）" ;;
+    esac
+    printf '%s %s\n' "$t" "$n"
+  done <<< "$tables"
 }
 
 main() {
