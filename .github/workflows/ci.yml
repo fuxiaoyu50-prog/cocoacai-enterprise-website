@@ -23,8 +23,36 @@ jobs:
             echo "check $f"
             node --check "$f"
           done
+      # 失败原因以注解形式公开，便于无日志权限时定位
       - name: 单元测试
-        run: node --test tests/
+        run: |
+          set +e
+          node --test --test-reporter=tap tests/ > test.tap 2>&1
+          code=$?
+          cat test.tap
+          if [ "$code" -ne 0 ]; then
+            python3 - <<'PY'
+          import pathlib
+          lines = pathlib.Path('test.tap').read_text(errors='replace').splitlines()
+          msgs = []
+          for i, line in enumerate(lines):
+              if not line.startswith('not ok '):
+                  continue
+              name = line.split('-', 1)[-1].strip()
+              ctx = []
+              for s in lines[i + 1:i + 9]:
+                  t = s.strip()
+                  if t.startswith('ok ') or t.startswith('not ok '):
+                      break
+                  if t and t not in ('---', '...'):
+                      ctx.append(t)
+              msgs.append(name + ' :: ' + ' / '.join(ctx)[:300])
+          for m in msgs[:8]:
+              print('::error::' + m)
+          print('::error::共 %d 个失败用例' % len(msgs))
+          PY
+          fi
+          exit "$code"
 
   secret-scan:
     name: 密钥扫描（gitleaks）
@@ -44,17 +72,17 @@ jobs:
           set +e
           ./gitleaks git --redact --no-banner --report-format json --report-path gitleaks.json .
           code=$?
-          python3 - <<'PY'
-          import json, pathlib, sys
+          CODE=$code python3 - <<'PY'
+          import json, os, pathlib, sys
+          code = int(os.environ.get('CODE', '0'))
           p = pathlib.Path('gitleaks.json')
-          if not p.exists():
-              print('::error::gitleaks 未生成报告，需人工检查')
+          data = json.loads(p.read_text() or '[]') if p.exists() else []
+          for f in data[:10]:
+              print('::error file=%s,line=%s::[%s] %s' % (
+                  f.get('File'), f.get('StartLine'), f.get('RuleID'),
+                  (f.get('Description') or '')[:200]))
+          if code != 0 or data:
+              print('::error::gitleaks 退出码=%d，命中=%d，报告存在=%s' % (code, len(data), p.exists()))
               sys.exit(1)
-          data = json.loads(p.read_text() or '[]')
-          for f in data[:20]:
-              rule = f.get('RuleID', 'unknown')
-              desc = (f.get('Description') or '').replace('\n', ' ')
-              print(f"::error file={f.get('File')},line={f.get('StartLine')}::[{rule}] {desc}")
-          print(f'共命中 {len(data)} 处')
-          sys.exit(1 if data or code else 0)
+          print('未发现密钥')
           PY
