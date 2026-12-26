@@ -2,10 +2,14 @@
 # 目标路径：/etc/systemd/system/cocoacai-api.service
 # 约束：Node 堆上限 512MB、cgroup 900MB，保证单进程异常先由 V8 或内核回收，而不是撑爆整机。
 # 敏感配置放 /etc/cocoacai/api.env（chmod 600，root:root），不要写进本文件，也不要进 Git。
+#
+# 4,096 MB 预算（与本目录其他 cgroup 配置一致）：
+#   系统 400 + Node 900 + PostgreSQL 2200 + Redis 300 = 3800 MB，余约 296 MB
+# 统一前提：Ubuntu 22.04/24.04 + PostgreSQL 16 + Redis 7。
 
 [Unit]
 Description=Cocoacai inventory API
-After=network-online.target postgresql.service
+After=network-online.target postgresql@16-main.service
 Wants=network-online.target
 
 [Service]

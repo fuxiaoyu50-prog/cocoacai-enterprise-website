@@ -13,8 +13,12 @@
 # 环境变量（不要写进仓库）：PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
 # 建议用 ~/.pgpass 或 systemd 的 EnvironmentFile 提供密码，不要写在命令行里。
 #
-# 现状说明：本脚本尚未在真实 PostgreSQL 实例上跑通——T1-P1 建库完成前没有实例可用。
-# 在此之前不得对外宣称「备份可恢复」，只能宣称「演练脚本已就绪」。
+# 验证层级（截至 2026-12-26，勿混淆）：
+#   [x] 脚本编写完成
+#   [x] 本机临时 PostgreSQL 16.2 实例实跑通过（备份 20KB 级、恢复 0–3 秒、3 表 1800 行行数一致；
+#       空库反证退出码 1）。原始输出见 docs/V2/evidence/pg-drill-20261226.log
+#   [ ] 真实 ECS 上执行    [ ] OSS 异地备份与告警    [ ] 生产体量恢复演练
+# 因此本机结果不等同于生产可用：样本仅 3 表 1800 行，恢复耗时不可作为生产 RTO。
 
 set -euo pipefail
 

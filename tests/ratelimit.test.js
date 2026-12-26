@@ -54,6 +54,34 @@ test('固定窗口限流：窗口内超过阈值拒绝，窗口滚动后恢复',
   assert.strictEqual((await lim.hit(key, 3, 40)).allowed, true, '窗口结束后应重新放行');
 });
 
+test('固定窗口限流：容量打满时按最旧淘汰，绝不清零其他 key 的计数', async () => {
+  const now = fakeClock();
+  const lim = createFixedWindowLimiter({ maxKeys: 4, now });
+  const victim = 'account:victim';
+  // 先把 victim 打到限流阈值
+  for (let i = 0; i < 3; i += 1) await lim.hit(victim, 3, 600000);
+  assert.strictEqual((await lim.hit(victim, 3, 600000)).allowed, false, 'victim 应已被限流');
+  // 攻击者用大量随机 key 打满容量，触发容量保护
+  for (let i = 0; i < 30; i += 1) await lim.hit(`flood:${i}`, 100, 600000);
+  assert.ok(lim.size() <= 4, '容量不得超过上限');
+  assert.strictEqual(
+    (await lim.hit(victim, 3, 600000)).allowed,
+    false,
+    'victim 的计数不能被容量保护清零，否则攻击者可借此绕过限流',
+  );
+});
+
+test('失败计数限流：过期 key 会被主动清理，不会永久留存', async () => {
+  const now = fakeClock();
+  const lim = createFailureLimiter({ maxFailures: 5, windowMs: 1000, lockMs: 1000, now });
+  for (let i = 0; i < 20; i += 1) await lim.fail(`old-${i}`);
+  assert.strictEqual(lim.size(), 20);
+  now.advance(2000); // 全部失败记录过期
+  for (let i = 0; i < 256; i += 1) await lim.fail('warmup'); // 触发周期淘汰
+  assert.ok(lim.size() < 20, `过期 key 应被清理，当前仍留存 ${lim.size()} 个`);
+  assert.strictEqual((await lim.check('old-0')).allowed, true, '过期后应重新允许尝试');
+});
+
 test('限流接口为异步（可被 Redis 实现替换）', () => {
   const lim = createFailureLimiter();
   const res = lim.check('k');
