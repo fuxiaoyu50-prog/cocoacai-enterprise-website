@@ -801,7 +801,7 @@
       + '<div class="field"><label>公司名称 <em>*</em></label><input type="text" id="r-company" placeholder="营业执照上的公司全称" /></div>'
       + '<div class="field"><label>联系人 <em>*</em></label><input type="text" id="r-contact" placeholder="对接人姓名" /></div>'
       + '<div class="field"><label>手机号 <em>*</em></label><input type="tel" id="r-phone" maxlength="11" inputmode="numeric" placeholder="用于登录与业务联系" /></div>'
-      + '<div class="field"><label>登录密码 <em>*</em></label><input type="password" id="r-pass" placeholder="至少 6 位" /></div>'
+      + '<div class="field"><label>登录密码 <em>*</em></label><input type="password" id="r-pass" placeholder="至少 8 位，含字母和数字" /></div>'
       + '<div class="field"><label>营业执照编号 / 统一社会信用代码</label><input type="text" id="r-license" placeholder="选填，便于快速审核" /></div>'
       + '<div class="field"><label>验证码 <em>*</em></label><div class="captcha-row">'
       + '<input type="text" id="r-cap" maxlength="4" inputmode="numeric" placeholder="4 位数字" />'
@@ -841,7 +841,7 @@
       if (company.length < 2) { err.textContent = '请填写公司名称'; return; }
       if (!contact) { err.textContent = '请填写联系人'; return; }
       if (!/^1[3-9]\d{9}$/.test(phone)) { err.textContent = '请填写正确的手机号'; return; }
-      if (pass.length < 6) { err.textContent = '密码至少 6 位'; return; }
+      if (pass.length < 8 || !/[A-Za-z]/.test(pass) || !/[0-9]/.test(pass)) { err.textContent = '密码至少 8 位，且需同时包含字母和数字'; return; }
       if (!document.getElementById('r-cap').value.trim()) { err.textContent = '请输入验证码'; return; }
       btn.disabled = true;
       btn.textContent = '提交中…';
@@ -932,7 +932,7 @@
       + '<div class="section-head"><div><div class="kicker">SECURITY</div><h2>修改密码</h2></div></div>'
       + '<div class="form">'
       + '<div class="field"><label>原密码</label><input type="password" id="p-old" placeholder="请输入原密码" /></div>'
-      + '<div class="field"><label>新密码</label><input type="password" id="p-new" placeholder="至少 6 位" /></div>'
+      + '<div class="field"><label>新密码</label><input type="password" id="p-new" placeholder="至少 8 位，含字母和数字" /></div>'
       + '<div class="err" id="p-err"></div>'
       + '<button type="button" class="btn btn-line btn-block btn-sm" id="btn-pwd">确认修改</button>'
       + '</div>'
@@ -979,7 +979,7 @@
       var oldP = document.getElementById('p-old').value;
       var newP = document.getElementById('p-new').value;
       if (!oldP) { err.textContent = '请输入原密码'; return; }
-      if (newP.length < 6) { err.textContent = '新密码至少 6 位'; return; }
+      if (newP.length < 8 || !/[A-Za-z]/.test(newP) || !/[0-9]/.test(newP)) { err.textContent = '新密码至少 8 位，且需同时包含字母和数字'; return; }
       try {
         await api('/api/shop/password', { method: 'POST', body: { old_password: oldP, new_password: newP } });
         toast('密码已修改');

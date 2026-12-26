@@ -58,4 +58,6 @@ refresh_sessions、idempotency_keys、outbox_events、inventory_balances、origi
 | 3 | 检测指标对外展示范围 | **默认全部内部，逐项勾选 is_public 才对外**；对外接口只输出「PUBLISHED 版本 + is_public=true」的指标 | DATABASE_DESIGN SpecTestItem「对外展示规则」；DATA_DICTIONARY |
 | 4 | 生产投料产出平衡校验容差 | **按品类设默认容差（后台维护，不硬编码）**，容差内直接完成；超差须填原因并由有审批权人员确认（记录确认人与时间、记审计），容差在批次完成时快照 | DATABASE_DESIGN ProductionBatch（新增 5 个字段 + 平衡校验口径）；DATA_DICTIONARY；PERMISSION_MATRIX「生产完成」「品类容差配置」行 |
 
-仍待确认（不影响 T1 设计启动，需在对应业务上线前给出）：供应商资质审核默认责任方是否确定为质量部（当前按 QA 审核、PUR 提交设计）。
+| 5 | 供应商资质审核默认责任方 | **由采购部负责审核**（非质量部）；提交人与审核人须为不同 PUR 用户（提交与审核分离），质量部只读 | RBAC_DESIGN 审批表「供应商资质」行；PERMISSION_MATRIX「供应商资质」行；DATABASE_DESIGN SupplierQualification「维护责任」 |
+
+以上 5 项业务口径均已确认并同步到设计文档；质量部（QA）在供应商资质上仅保留只读与到货引用能力。

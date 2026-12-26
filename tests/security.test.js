@@ -80,6 +80,17 @@ test('超管判断：只认权限记录，不认用户名', () => {
   assert.strictEqual(data.isSuperUser(null), false);
 });
 
+test('商城客户密码强度：至少 8 位且同时含字母和数字', () => {
+  assert.doesNotThrow(() => data.assertShopPassword('Abcd1234'));
+  assert.doesNotThrow(() => data.assertShopPassword('a1234567'));
+  assert.throws(() => data.assertShopPassword('abc123'), /至少 8 位/);
+  assert.throws(() => data.assertShopPassword('abcdefgh'), /字母和数字/);
+  assert.throws(() => data.assertShopPassword('12345678'), /字母和数字/);
+  assert.throws(() => data.assertShopPassword(''), /至少 8 位/);
+  assert.throws(() => data.assertShopPassword(undefined), /至少 8 位/);
+  assert.throws(() => data.assertShopPassword('abc123', '新密码'), /新密码/);
+});
+
 test('生产环境缺少 JWT_SECRET 时拒绝启动', () => {
   const env = { ...process.env, NODE_ENV: 'production' };
   delete env.JWT_SECRET;

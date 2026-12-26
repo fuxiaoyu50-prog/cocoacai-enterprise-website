@@ -3227,6 +3227,12 @@ function shopCustomerOut(rec) {
     addresses: parseShopList(f['地址簿']),
   };
 }
+// 商城客户密码规则（2026-12-26 负责人确认）：至少 8 位，且同时含字母和数字
+function assertShopPassword(pwd, label) {
+  const p = String(pwd || '');
+  if (p.length < 8) throw new Error((label || '密码') + '至少 8 位');
+  if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) throw new Error((label || '密码') + '需同时包含字母和数字');
+}
 async function shopRegister(payload) {
   await ensureShopTables();
   const phone = String(payload['手机号'] || '').trim();
@@ -3235,7 +3241,7 @@ async function shopRegister(payload) {
   const contact = String(payload['联系人'] || '').trim();
   const license = String(payload['营业执照'] || '').trim();
   if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error('请填写正确的 11 位手机号码');
-  if (password.length < 6) throw new Error('密码至少 6 位');
+  assertShopPassword(password);
   if (company.length < 2) throw new Error('请填写公司名称');
   if (!contact) throw new Error('请填写联系人');
   const rows = await lark.listRecords(TABLES.shop_customers);
@@ -3305,7 +3311,7 @@ async function changeShopPassword(recordId, oldPwd, newPwd) {
   const rec = await lark.getRecord(TABLES.shop_customers, recordId);
   if (!rec) throw new Error('账号不存在');
   if (!verifyPassword(String(oldPwd || ''), rec.fields['密码哈希'])) throw new Error('原密码不正确');
-  if (String(newPwd || '').length < 6) throw new Error('新密码至少 6 位');
+  assertShopPassword(newPwd, '新密码');
   await lark.updateRecord(TABLES.shop_customers, recordId, { 密码哈希: hashPassword(String(newPwd)) });
   return { ok: true };
 }
@@ -3667,7 +3673,7 @@ async function adminUpdateShopCustomer(actor, id, body) {
   if (body['客户等级'] !== undefined) fields['客户等级'] = String(body['客户等级'] || '普通');
   if (body['备注'] !== undefined) fields['备注'] = String(body['备注'] || '');
   if (body['新密码'] !== undefined && String(body['新密码'] || '')) {
-    if (String(body['新密码']).length < 6) throw new Error('新密码至少 6 位');
+    assertShopPassword(body['新密码'], '新密码');
     fields['密码哈希'] = hashPassword(String(body['新密码']));
   }
   if (!Object.keys(fields).length) return { ok: true };
@@ -3701,6 +3707,7 @@ module.exports = {
   getAuthByUsername,
   getPerms,
   isSuperUser,
+  assertShopPassword,
   seedUsers,
   changePassword,
   pickup,

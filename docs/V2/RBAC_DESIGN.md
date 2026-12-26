@@ -154,7 +154,7 @@ flowchart LR
 | 生产完成 | Production | 依业务配置复核 | 消耗、产出和批次谱系一致；平衡差异在品类容差内可直接完成，超差须填原因并由具审批权角色确认 |
 | 质量放行 | Production 提交检验 | Quality | 检验与生产职责分离，报告绑定 lot |
 | 产品规格版本 | Quality 编制提交 | Management（或授权的产品发布人） | 编制人不得自审自发；已发布版本不可改只能新建版本 |
-| 供应商资质 | Procurement 提交 | Quality 审核 | 提交与审核分离，有效期到期自动转 EXPIRED |
+| 供应商资质 | Procurement 提交 | Procurement（授权采购主管）审核 | 提交与审核分离（提交人与审核人须为不同 PUR 用户），有效期到期自动转 EXPIRED |
 | 进口单证归档 | Procurement（录入责任人） | Quality 仅查看与引用 | 单证不齐（document_id 为空）在完整性校验中判定为缺项 |
 | 检测指标对外公开 | Quality 逐项勾选 `is_public` | Management 随规格版本一并发布 | 未勾选不得出现在官网/商城/公开接口 |
 | 发货与取消 | Sales 创建需求 | Warehouse 执行；授权角色审批取消 | 已发货不可直接取消，需退货/冲销流程 |

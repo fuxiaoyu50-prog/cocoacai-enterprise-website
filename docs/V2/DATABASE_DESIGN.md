@@ -244,6 +244,7 @@
 - **唯一/索引**：`(supplier_id, qualification_type, document_id)` 唯一；建 `(supplier_id, review_status, valid_until)`、`(valid_until)` 索引。状态为 `PENDING / APPROVED / REJECTED / EXPIRED`。
 - **保留策略**：资质审核与过期历史永久保留，过期只转状态不删除；被引用的 Document 不得物理移除。
 - **并发规则**：审核采用条件更新或行锁，保证仅一个审核请求完成状态迁移；到期任务与人工审核同时执行时锁定同一资质行，避免过期任务覆盖新审核结果。
+- **维护责任（业务已确认）**：供应商资质审核**由采购部负责**，提交人与审核人须为不同 PUR 用户（提交与审核分离），质量部只读并可按需引用；`reviewed_by` 记录实际审核的采购人员。
 
 ### 6.3 产品技术规格
 

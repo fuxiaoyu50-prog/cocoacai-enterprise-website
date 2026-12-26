@@ -38,7 +38,7 @@
 | 文档与检测报告 | 文档页；`/documents*` | R/W/A | R | R(负责) | R(采购) | R(必要) | R/W(生产) | R/W | R(财务) | R/W(本企授权) | 对象存储下载前逐次鉴权 |
 | 原产地与进口单证 | 进口页；`/import-batches`、`/import-documents` | R/W/A | R/A | R(到货) | R/W(负责录入) | R(库存关联) | — | R(引用) | — | — | 进口单证由 PUR 集中上传；`document_id` 为空视为单证不齐 |
 | 产品规格版本 | 规格页；`/product-specifications` | R/W/A | R/A(发布) | R | R | — | R | R/W(编制提交) | — | R(仅 PUBLISHED 且 is_public=true 的指标) | 质量部编制提交，管理层发布；编制人不得自审自发 |
-| 供应商资质 | 资质页；`/supplier-qualifications` | R/W/A | R/A | — | R/W(提交) | R(到货必要) | — | R/A(审核) | — | — | 资质审核默认 QA，PUR 提交不审核 |
+| 供应商资质 | 资质页；`/supplier-qualifications` | R/W/A | R/A | — | R/W/A | R(到货必要) | — | R | — | — | 资质审核由采购部负责；提交人与审核人须为不同 PUR 用户，QA 仅只读 |
 | 发货需求 | 待发货页；`/shipments` | R/W/A | R/A | R/W(负责) | — | R(授权仓) | — | — | R(已付款) | R(本企) | 创建需求不等于已发货 |
 | 发货执行与物流 | 发货页；`/shipments/:id/ship` | R/W/A | R | R(负责) | — | R/W(授权仓) | — | R(必要) | R | R(本企物流) | 仓库可改物流，不可改成交金额 |
 | 付款水单 | 收款页；`/orders/:id/proof` | R/A | R(必要) | R(负责，可脱敏) | — | — | — | — | R/A | R/W(本企) | 仅 FIN/SA 默认确认收款 |
