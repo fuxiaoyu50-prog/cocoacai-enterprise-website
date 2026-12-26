@@ -23,11 +23,11 @@ jobs:
             echo "check $f"
             node --check "$f"
           done
-      # 失败原因以注解形式公开，便于无日志权限时定位
+      # 不传目录参数：Node 22 会把目录当成测试文件执行，改用自动发现（排除 node_modules）
       - name: 单元测试
         run: |
           set +e
-          node --test --test-reporter=tap tests/ > test.tap 2>&1
+          node --test --test-reporter=tap > test.tap 2>&1
           code=$?
           cat test.tap
           if [ "$code" -ne 0 ]; then

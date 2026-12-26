@@ -5,7 +5,7 @@
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node --test tests/",
+    "test": "node --test",
     "check:security": "node scripts/security-check.js"
   },
   "license": "UNLICENSED"
