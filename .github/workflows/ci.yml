@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       # 零第三方依赖，无需 install；逐个文件做语法检查，避免语法错误进主干
       - name: 语法检查（仓库内全部 JS）
         run: |
@@ -33,7 +33,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # 个人仓库免费；组织仓库需在仓库 Secrets 配置 GITLEAKS_LICENSE
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # 直接调 gitleaks 二进制：不依赖 GITLEAKS_LICENSE，且能把命中位置输出成注解
+      - name: 安装 gitleaks
+        run: |
+          VERSION=8.30.1
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks version
+      - name: 扫描全量历史并输出命中位置
+        run: |
+          set +e
+          ./gitleaks git --redact --no-banner --report-format json --report-path gitleaks.json .
+          code=$?
+          python3 - <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path('gitleaks.json')
+          if not p.exists():
+              print('::error::gitleaks 未生成报告，需人工检查')
+              sys.exit(1)
+          data = json.loads(p.read_text() or '[]')
+          for f in data[:20]:
+              rule = f.get('RuleID', 'unknown')
+              desc = (f.get('Description') or '').replace('\n', ' ')
+              print(f"::error file={f.get('File')},line={f.get('StartLine')}::[{rule}] {desc}")
+          print(f'共命中 {len(data)} 处')
+          sys.exit(1 if data or code else 0)
+          PY
