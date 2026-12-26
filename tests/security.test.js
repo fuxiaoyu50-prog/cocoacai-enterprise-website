@@ -122,11 +122,17 @@ test('生产环境初始化管理员缺少 ADMIN_PWD/BONDED_PWD 时拒绝初始�
   }
 });
 
-test('客户端 IP：默认仅信 socket，TRUST_PROXY=1 时才采信 X-Forwarded-For 首跳', () => {
+test('客户端 IP：默认仅信 socket；TRUST_PROXY=1 时取 X-Forwarded-For 最后一跳（防伪造绕过）', () => {
   const { resolveClientIp } = require('../server/security');
   const req = { socket: { remoteAddress: '10.0.0.1' }, headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' } };
   assert.strictEqual(resolveClientIp(req, false), '10.0.0.1');
-  assert.strictEqual(resolveClientIp(req, true), '1.2.3.4');
+  assert.strictEqual(resolveClientIp(req, true), '5.6.7.8', '必须取代理追加的最后一跳，不能取客户端可伪造的首个地址');
+  // 伪造前缀不得影响判定
+  const spoofed = { socket: { remoteAddress: '10.0.0.1' }, headers: { 'x-forwarded-for': '9.9.9.9, 203.0.113.7' } };
+  assert.strictEqual(resolveClientIp(spoofed, true), '203.0.113.7');
+  // 伪造多跳时仍只认最后一跳
+  const multi = { socket: { remoteAddress: '10.0.0.1' }, headers: { 'x-forwarded-for': '9.9.9.9, 8.8.8.8, 203.0.113.7' } };
+  assert.strictEqual(resolveClientIp(multi, true), '203.0.113.7');
   const noXff = { socket: { remoteAddress: '10.0.0.1' }, headers: {} };
   assert.strictEqual(resolveClientIp(noXff, true), '10.0.0.1');
 });

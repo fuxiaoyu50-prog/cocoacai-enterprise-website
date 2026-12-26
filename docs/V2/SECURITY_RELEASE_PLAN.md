@@ -27,6 +27,17 @@
 
 后续待办：`github.com` 直连恢复后，用 `git fetch origin && git reset --soft origin/main` 消除本地与远程的提交号差异（需负责人确认）。
 
+## 0.1 T0 收尾修复发布（2026-12-26 稍后）
+
+| 部署 | 内容 | 结果 |
+|---|---|---|
+| `dep_6b2f5d7b98a6ec2940683847` | F1 改取 XFF 最后一跳、F2 忘记密码限流、F4 Vary 合并与 HSTS | 构建成功，页面与登录正常，HSTS 已生效 |
+| `dep_6b2f5e05c9cc3dfc98f9448d` | 实测确认平台不追加 XFF 后，关闭 `TRUST_PROXY`，IP 回落连接地址 | 构建成功，**当前线上版本** |
+
+修复后线上复测：`/`、`/shop`、`/app`、`/app/order.html` 均 200；HSTS 存在；超管登录 200（is_super=true，14 权限）；未登录商城 `priceVisible=false`。
+
+**未解决（如实记录）**：F3 进程内限流在多实例下失效——同一账号连续 8 次错误登录仍无 429。该问题本次未修复，列入 T1 强制项，详见 `SECURITY_AUDIT.md` 与 `T0_FINAL_ACCEPTANCE.md`。
+
 ## 1. 发布内容
 
 - commit 346661f：JWT 生产强制密钥、超管纯权限记录、生产禁默认密码、登录限流、CORS 白名单、上传白名单、安全响应头。

@@ -44,13 +44,19 @@ function wantsGzip(req) {
   if (!req) return false;
   return /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
 }
+// 合并 Vary 头，避免 CORS 的 Origin 与压缩的 Accept-Encoding 相互覆盖
+function mergeVary(res, add) {
+  const set = new Set(String(res.getHeader('Vary') || '').split(',').map((s) => s.trim()).filter(Boolean));
+  set.add(add);
+  return Array.from(set).join(', ');
+}
 function send(res, status, body, headers = {}) {
   const h = { 'Content-Type': 'application/json; charset=utf-8', ...headers };
   const buf = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8');
   if (buf.length > 2048 && wantsGzip(res.req)) {
     const gz = zlib.gzipSync(buf, { level: 6 });
     h['Content-Encoding'] = 'gzip';
-    h['Vary'] = 'Accept-Encoding';
+    h['Vary'] = mergeVary(res, 'Accept-Encoding');
     h['Content-Length'] = gz.length;
     res.writeHead(status, h);
     res.end(gz);
@@ -674,9 +680,15 @@ route('DELETE', '/api/users/:id', h(async (req, res, id) => {
 
 // ---------- 忘记密码（公开） ----------
 route('POST', '/api/forgot/request', h(async (req, res) => {
+  if (captcha.rateLimited(`forgotreq:${clientIp(req)}`, 5, 10 * 60000)) {
+    return send(res, 429, { error: '操作过于频繁，请稍后再试' });
+  }
   send(res, 200, await data.requestPasswordReset(await readBody(req)));
 }));
 route('POST', '/api/forgot/confirm', h(async (req, res) => {
+  if (captcha.rateLimited(`forgotcfm:${clientIp(req)}`, 10, 10 * 60000)) {
+    return send(res, 429, { error: '尝试次数过多，请稍后再试' });
+  }
   send(res, 200, await data.confirmPasswordReset(await readBody(req)));
 }));
 
@@ -856,7 +868,7 @@ function sendAsset(req, res, filePath, buf) {
     let gz = gzCache.get(key);
     if (!gz) { gz = zlib.gzipSync(buf, { level: 6 }); gzCache.set(key, gz); }
     headers['Content-Encoding'] = 'gzip';
-    headers['Vary'] = 'Accept-Encoding';
+    headers['Vary'] = mergeVary(res, 'Accept-Encoding');
     headers['Content-Length'] = gz.length;
     res.writeHead(200, headers);
     res.end(gz);
@@ -900,6 +912,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (IS_PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   // CORS：默认仅同源；跨域来源必须命中白名单（生产）或本地开发地址（开发）
   const origin = req.headers.origin || '';
   if (origin && originAllowed(origin)) {

@@ -76,11 +76,15 @@ function assertUpload(fileName, contentType, size, buf) {
   if (EXT_TYPE[ext] !== actual) throw new Error('文件扩展名与真实内容不一致，已拒绝上传');
 }
 
-// 客户端 IP：默认只信直连 socket；仅当部署在受信反向代理后且显式 TRUST_PROXY=1 时才采用 X-Forwarded-For 首个 IP
+// 客户端 IP：默认只信直连 socket；仅当部署在受信反向代理后且显式 TRUST_PROXY=1 时才解析 X-Forwarded-For。
+// 安全要点：客户端可自行伪造 XFF 前缀，因此必须取「最后一跳」——即受信代理追加的地址，而非首个地址，否则限流可被绕过。
 function resolveClientIp(req, trustProxy) {
   if (trustProxy) {
-    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    if (xff) return xff;
+    const parts = String(req.headers['x-forwarded-for'] || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
   }
   return (req.socket && req.socket.remoteAddress) || 'unknown';
 }
