@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const { execFileSync } = require('child_process');
 const path = require('path');
 
-const { createLoginLimiter, makeOriginAllowed, assertUpload } = require('../server/security');
+const { makeOriginAllowed, assertUpload, readUpload, createConcurrencyGate } = require('../server/security');
 const { hashPassword, verifyPassword, signJWT, verifyJWT } = require('../server/auth');
 const data = require('../server/data');
 
@@ -23,26 +23,6 @@ test('JWT：签名校验、过期与篡改拦截', () => {
   assert.strictEqual(verifyJWT(t.slice(0, -2) + 'xx', 's3cret'), null);
   const expired = signJWT({ username: 'u1' }, 's3cret', -10);
   assert.strictEqual(verifyJWT(expired, 's3cret'), null);
-});
-
-test('登录限流：连续失败达到上限后锁定，登录成功清零', () => {
-  const lim = createLoginLimiter({ maxFailures: 3, windowMs: 60000, lockMs: 60000 });
-  assert.strictEqual(lim.check('k'), null);
-  lim.fail('k'); lim.fail('k');
-  assert.strictEqual(lim.check('k'), null);
-  lim.fail('k');
-  assert.ok(lim.check('k') > 0, '第 3 次失败后应锁定');
-  const lim2 = createLoginLimiter({ maxFailures: 3 });
-  lim2.fail('a'); lim2.fail('a'); lim2.ok('a'); lim2.fail('a'); lim2.fail('a');
-  assert.strictEqual(lim2.check('a'), null, '成功清零后不应锁定');
-});
-
-test('登录限流：锁定期满自动解除', async () => {
-  const lim = createLoginLimiter({ maxFailures: 1, windowMs: 1000, lockMs: 30 });
-  lim.fail('k');
-  assert.ok(lim.check('k') > 0);
-  await new Promise((r) => setTimeout(r, 45));
-  assert.strictEqual(lim.check('k'), null);
 });
 
 test('CORS：生产仅白名单，开发放行 localhost', () => {
@@ -72,6 +52,38 @@ test('上传校验：类型白名单、大小限制与真实签名一致性', ()
   // 扩展名与真实内容不匹配 / 伪造内容
   assert.throws(() => assertUpload('伪装.jpg', 'image/jpeg', png.length, png), /不一致/);
   assert.throws(() => assertUpload('脚本.jpg', 'image/jpeg', 14, Buffer.from('<html>bad-content</html>')), /无法识别/);
+});
+
+test('上传接收：分段到达的正常文件完整读出，伪造内容在接收阶段即被拒绝', async () => {
+  const { Readable } = require('stream');
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(4096, 7)]);
+  const ok = await readUpload(Readable.from([jpg.subarray(0, 6), jpg.subarray(6, 100), jpg.subarray(100)]), { fileName: '水单.jpg' });
+  assert.strictEqual(ok.length, jpg.length);
+  assert.ok(ok.equals(jpg));
+
+  // 伪造：文件名声称 jpg，首块内容为 HTML —— 不等收完就断开
+  await assert.rejects(
+    () => readUpload(Readable.from([Buffer.from('<html>not-a-image</html>'), Buffer.alloc(2048, 1)]), { fileName: '伪装.jpg' }),
+    /无法识别/,
+  );
+  // 扩展名白名单在接收阶段就生效，不消耗后续字节
+  await assert.rejects(() => readUpload(Readable.from([jpg]), { fileName: 'shell.exe' }), /仅支持/);
+  // 超出上限立即中断
+  await assert.rejects(
+    () => readUpload(Readable.from([jpg, Buffer.alloc(1024 * 1024, 9)]), { fileName: '水单.jpg', limit: 1024 * 1024 }),
+    /不能超过/,
+  );
+});
+
+test('上传并发闸门：超出并发数直接拒绝，释放后可重新进入', () => {
+  const gate = createConcurrencyGate(2);
+  assert.strictEqual(gate.tryEnter(), true);
+  assert.strictEqual(gate.tryEnter(), true);
+  assert.strictEqual(gate.tryEnter(), false, '超过并发上限应拒绝');
+  gate.leave();
+  assert.strictEqual(gate.tryEnter(), true, '释放名额后应可再次进入');
+  gate.leave(); gate.leave(); gate.leave();
+  assert.strictEqual(gate.active, 0, '重复释放不应把计数减成负数');
 });
 
 test('超管判断：只认权限记录，不认用户名', () => {

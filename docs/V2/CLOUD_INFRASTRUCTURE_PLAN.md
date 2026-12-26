@@ -103,7 +103,7 @@
 | 组件 | 常驻占用 | 峰值占用 | 约束手段 |
 | --- | ---: | ---: | --- |
 | 系统 / 容器 / 平台 agent | 300–350 MB | 400 MB | 精简镜像，关闭无关服务，不使用 Docker 叠加多层 |
-| Node.js 单体 | 200–260 MB | ≤ 700 MB | `--max-old-space-size=512`、上传流式落盘、单请求体 ≤ 20 MB、导出流式 |
+| Node.js 单体 | 200–260 MB | ≤ 700 MB | `--max-old-space-size=512`、上传并发闸门（同时 2 个）+ 首块类型校验、单请求体 ≤ 20 MB、导出流式 |
 | PostgreSQL | 850–1,000 MB | ≤ 1.25 GB | 见下方参数，连接数封顶 20 |
 | Redis（限流与缓存，F3 前置） | 180–220 MB | ≤ 260 MB | `maxmemory 192mb`、`allkeys-lru` |
 | **合计** | **约 1.6–1.8 GB** | **≤ 2.56 GB** | 常驻占 40%，峰值占 64% |
@@ -145,7 +145,7 @@ Node.js 与系统：
 | 堆上限 | `NODE_OPTIONS=--max-old-space-size=512` | 内存溢出时先由 V8 报错并回收，而不是撑爆整机 |
 | 线程池 | `UV_THREADPOOL_SIZE=4` | 2 核机器上 4 线程已足够，避免文件/gzip 线程争抢 |
 | 应用连接池 | `pg` pool `max=10`，`idleTimeoutMillis=30000` | 不得为每个 HTTP 请求新建连接 |
-| 上传 | 改为**流式写临时目录/直传对象存储** | 当前实现整包进内存，是最大隐性风险（列 T1 改造项） |
+| 上传 | 已做：并发闸门（`UPLOAD_CONCURRENCY=2`）+ 首块魔术字节前置校验 + 20MB 上限；未做：真正流式 | 飞书 `uploadMedia` 要求完整 Buffer，无法流式透传；真正的流式/直传需 OSS 直传（T2/T3）。当前只能控制并发与单请求上限，不得宣称已实现流式 |
 | 导出 | 游标分页 + 流式写响应 | 避免一次性 `SELECT *` 到内存 |
 | Swap | 2 GB swapfile，`vm.swappiness=10` | 兜底而非依赖；保证 OOM 前有换页缓冲，宁可慢不死 |
 | cgroup | node 服务 `MemoryMax=900M`，postgres `MemoryMax=2600M` | 单进程异常不会拖垮整机，内核在容器内回收 |

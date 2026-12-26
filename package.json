@@ -4,7 +4,9 @@
   "description": "氧芙森林库存管理（保税仓 + 上海仓），零依赖 Node.js 服务",
   "main": "server/server.js",
   "scripts": {
-    "start": "node server/server.js"
+    "start": "node server/server.js",
+    "test": "node --test tests/",
+    "check:security": "node scripts/security-check.js"
   },
   "license": "UNLICENSED"
 }

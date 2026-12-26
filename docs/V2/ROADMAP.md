@@ -10,6 +10,18 @@ T0 总体设计经负责人评审后**冻结为基线 v1.0**。自本日起不�
 - **T1-P0 已获批准（2026-12-26）**：零云成本工程化与安全验证（上传内存治理、限流抽象层、统一转义、CI、备份恢复脚本、运行参数固化）。T1-P1（建库 34+2 表、迁移演练、Redis 集中限流、staging、PITR）待云资源与档位确定后启动。
 - F3（多实例限流失效）经负责人确认为 **T1 首批必修**，Redis 集中限流落地前不对外宣称具备暴力破解防护。
 
+### 0.1 T1-P0 实施记录（按实际完成情况更新）
+
+| 项目 | 状态 | 产物 | 验证情况 |
+| --- | --- | --- | --- |
+| P0-1 限流抽象层 | 已完成 | `server/ratelimit.js`（异步接口，内存实现） | `tests/ratelimit.test.js` 4 项通过 |
+| P0-2 上传内存治理 | 已完成（并发闸门 + 首块魔术字节校验 + 20MB 上限；**未实现真正流式**） | `server/security.js`（`readUpload` / `createConcurrencyGate`） | `tests/security.test.js` 2 项通过 |
+| P0-3 CI | 已完成 | `.github/workflows/ci.yml`（语法检查 + 单测 + gitleaks） | 待网络恢复推送后首次运行 |
+| P0-4 安全验证脚本 | 已完成 | `scripts/security-check.js` | 线上执行：7 PASS / 0 FAIL / 2 SKIP（无 admin token） |
+| P0-5 备份恢复演练脚本 | 脚本就绪，**未在真实 PG 执行** | `scripts/pg-backup-restore-drill.sh` | 待 T1-P1 建库后跑首轮 |
+| P0-6 运行参数固化 | 模板就绪 | `ops/postgresql.conf.snippet`、`ops/cocoacai-api.service`、`ops/postgresql-memory.conf`、`ops/sysctl-2c4g.conf` | 待服务器就位后落地并 `SHOW` 校验 |
+| 统一转义（前端渲染） | 未开始 | — | `app/app.js` 仍有大量 `innerHTML`，需逐处核查后改造，避免一次性大面积改动引入回归 |
+
 ## 1. 路线原则
 
 T0 只形成设计文档，不迁移目录、不修改代码、不切换线上数据。

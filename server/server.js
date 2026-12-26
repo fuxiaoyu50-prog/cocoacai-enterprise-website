@@ -15,7 +15,11 @@ if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) 
   process.exit(1);
 }
 const security = require('./security');
-const loginLimiter = security.createLoginLimiter();
+const { createFailureLimiter, createFixedWindowLimiter } = require('./ratelimit');
+// 限流全部走抽象层（未来换 Redis 只改 server/ratelimit.js）；见该文件关于多实例 F3 风险的说明
+const loginLimiter = createFailureLimiter();
+const publicLimiter = createFixedWindowLimiter();
+const uploadGate = security.createConcurrencyGate(Number(process.env.UPLOAD_CONCURRENCY || 2));
 const originAllowed = security.makeOriginAllowed({
   production: IS_PROD,
   allowlist: String(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -79,19 +83,18 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
-// 读取原始字节流（附件上传用），限制 20MB
-function readRaw(req, limit = 20 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) { reject(new Error('文件不能超过 20MB')); req.destroy(); return; }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
+// 接收上传：并发闸门 + 首块魔术字节前置校验 + 20MB 上限（详见 security.readUpload）
+async function receiveUpload(req, fileName) {
+  if (!uploadGate.tryEnter()) {
+    const e = new Error('当前上传任务较多，请稍后重试');
+    e.status = 503;
+    throw e;
+  }
+  try {
+    return await security.readUpload(req, { fileName, limit: security.UPLOAD_MAX_BYTES });
+  } finally {
+    uploadGate.leave();
+  }
 }
 function tokenUsername(req) {  const auth = req.headers.authorization || '';
   const m = auth.match(/^Bearer\s+(.+)$/i);
@@ -135,7 +138,7 @@ function h(fn) {
       await fn(req, res, id);
     } catch (e) {
       failed = true;
-      send(res, 400, { error: e.message });
+      send(res, e.status || 400, { error: e.message });
     } finally {
       const ms = Date.now() - t0;
       if (failed || ms >= SLOW_API_MS) {
@@ -151,14 +154,14 @@ route('POST', '/api/login', h(async (req, res) => {
   const { username, password } = await readBody(req);
   if (!username || !password) return send(res, 400, { error: '请输入用户名和密码' });
   const loginKey = `${clientIp(req)}|${String(username).toLowerCase()}`;
-  const wait = loginLimiter.check(loginKey);
-  if (wait) return send(res, 429, { error: `失败次数过多，账号已临时锁定，请 ${Math.max(1, Math.ceil(wait / 60000))} 分钟后再试` });
+  const gate = await loginLimiter.check(loginKey);
+  if (!gate.allowed) return send(res, 429, { error: `失败次数过多，账号已临时锁定，请 ${Math.max(1, Math.ceil(gate.retryAfterMs / 60000))} 分钟后再试` });
   const user = await data.findUser(username);
   if (!user || !verifyPassword(password, user.fields['密码哈希'])) {
-    loginLimiter.fail(loginKey);
+    await loginLimiter.fail(loginKey);
     return send(res, 401, { error: '用户名或密码错误' });
   }
-  loginLimiter.ok(loginKey);
+  await loginLimiter.ok(loginKey);
   const u = {
     username: user.fields['用户名'],
     role: user.fields['角色'],
@@ -303,10 +306,10 @@ route('PUT', '/api/sales-records/:id', h(async (req, res, id) => {
 route('POST', '/api/sales-records/:id/agreement', h(async (req, res, id) => {
   const user = await requirePerm(req, res, 'sales');
   if (!user) return;
-  const buf = await readRaw(req);
-  if (!buf.length) { send(res, 400, { error: '未收到文件内容' }); return; }
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '采购销售协议').split(/[\\/]/).pop();
+  const buf = await receiveUpload(req, fileName);
+  if (!buf.length) { send(res, 400, { error: '未收到文件内容' }); return; }
   security.assertUpload(fileName, req.headers['content-type'], buf.length, buf);
   send(res, 200, await data.uploadSalesAgreement(id, fileName, buf, req.headers['content-type']));
 }));
@@ -333,7 +336,7 @@ route('GET', '/api/public/captcha', h(async (req, res) => {
 }));
 
 route('GET', '/api/public/products', h(async (req, res) => {
-  if (captcha.rateLimited(`prod:${clientIp(req)}`, 60, 60000)) {
+  if (!(await publicLimiter.hit(`prod:${clientIp(req)}`, 60, 60000)).allowed) {
     return send(res, 429, { error: '请求过于频繁，请稍后再试' });
   }
   const names = await data.listProductNames();
@@ -341,7 +344,7 @@ route('GET', '/api/public/products', h(async (req, res) => {
 }));
 
 route('POST', '/api/public/order', h(async (req, res) => {
-  if (captcha.rateLimited(`order:${clientIp(req)}`, 5, 60000)) {
+  if (!(await publicLimiter.hit(`order:${clientIp(req)}`, 5, 60000)).allowed) {
     return send(res, 429, { error: '提交过于频繁，请稍后再试' });
   }
   const body = await readBody(req);
@@ -353,7 +356,7 @@ route('POST', '/api/public/order', h(async (req, res) => {
 
 // 预留：客户凭订单号 + 手机号查询进度（页面入口暂不开放）
 route('GET', '/api/public/order-status', h(async (req, res) => {
-  if (captcha.rateLimited(`qry:${clientIp(req)}`, 20, 60000)) {
+  if (!(await publicLimiter.hit(`qry:${clientIp(req)}`, 20, 60000)).allowed) {
     return send(res, 429, { error: '查询过于频繁，请稍后再试' });
   }
   const u = new URL(req.url, 'http://localhost');
@@ -438,7 +441,7 @@ route('GET', '/api/shop/products/:id', h(async (req, res, id) => {
   send(res, 200, p);
 }));
 route('POST', '/api/shop/register', h(async (req, res) => {
-  if (captcha.rateLimited(`shopreg:${clientIp(req)}`, 5, 60000)) {
+  if (!(await publicLimiter.hit(`shopreg:${clientIp(req)}`, 5, 60000)).allowed) {
     return send(res, 429, { error: '提交过于频繁，请稍后再试' });
   }
   const body = await readBody(req);
@@ -448,21 +451,21 @@ route('POST', '/api/shop/register', h(async (req, res) => {
   send(res, 200, await data.shopRegister(body));
 }));
 route('POST', '/api/shop/login', h(async (req, res) => {
-  if (captcha.rateLimited(`shoplogin:${clientIp(req)}`, 20, 60000)) {
+  if (!(await publicLimiter.hit(`shoplogin:${clientIp(req)}`, 20, 60000)).allowed) {
     return send(res, 429, { error: '尝试过于频繁，请稍后再试' });
   }
   const body = await readBody(req);
   const shopKey = `${clientIp(req)}|shop|${String(body.phone || '')}`;
-  const shopWait = loginLimiter.check(shopKey);
-  if (shopWait) return send(res, 429, { error: `失败次数过多，请 ${Math.max(1, Math.ceil(shopWait / 60000))} 分钟后再试` });
+  const shopGate = await loginLimiter.check(shopKey);
+  if (!shopGate.allowed) return send(res, 429, { error: `失败次数过多，请 ${Math.max(1, Math.ceil(shopGate.retryAfterMs / 60000))} 分钟后再试` });
   let customer;
   try {
     customer = await data.shopLogin(body.phone, body.password);
   } catch (e) {
-    loginLimiter.fail(shopKey);
+    await loginLimiter.fail(shopKey);
     throw e;
   }
-  loginLimiter.ok(shopKey);
+  await loginLimiter.ok(shopKey);
   const token = signJWT({ sub: 'shop', id: customer.id, phone: customer.phone }, JWT_SECRET, SHOP_TTL);
   send(res, 200, { token, customer });
 }));
@@ -502,10 +505,10 @@ route('POST', '/api/shop/orders', h(async (req, res) => {
 route('POST', '/api/shop/orders/:id/proof', h(async (req, res, id) => {
   const cust = await requireShop(req, res);
   if (!cust) return;
-  const buf = await readRaw(req);
-  if (!buf.length) return send(res, 400, { error: '未收到文件内容' });
   const q = new URL(req.url, 'http://localhost').searchParams;
   const fileName = String(q.get('filename') || '付款水单').split(/[\\/]/).pop();
+  const buf = await receiveUpload(req, fileName);
+  if (!buf.length) return send(res, 400, { error: '未收到文件内容' });
   security.assertUpload(fileName, req.headers['content-type'], buf.length, buf);
   send(res, 200, await data.uploadShopProof(cust.code, id, fileName, buf, req.headers['content-type']));
 }));
@@ -680,13 +683,13 @@ route('DELETE', '/api/users/:id', h(async (req, res, id) => {
 
 // ---------- 忘记密码（公开） ----------
 route('POST', '/api/forgot/request', h(async (req, res) => {
-  if (captcha.rateLimited(`forgotreq:${clientIp(req)}`, 5, 10 * 60000)) {
+  if (!(await publicLimiter.hit(`forgotreq:${clientIp(req)}`, 5, 10 * 60000)).allowed) {
     return send(res, 429, { error: '操作过于频繁，请稍后再试' });
   }
   send(res, 200, await data.requestPasswordReset(await readBody(req)));
 }));
 route('POST', '/api/forgot/confirm', h(async (req, res) => {
-  if (captcha.rateLimited(`forgotcfm:${clientIp(req)}`, 10, 10 * 60000)) {
+  if (!(await publicLimiter.hit(`forgotcfm:${clientIp(req)}`, 10, 10 * 60000)).allowed) {
     return send(res, 429, { error: '尝试次数过多，请稍后再试' });
   }
   send(res, 200, await data.confirmPasswordReset(await readBody(req)));

@@ -1,0 +1,53 @@
+# 氧芙森林工作台 API（systemd 单元，T1-P0-6）
+# 目标路径：/etc/systemd/system/cocoacai-api.service
+# 约束：Node 堆上限 512MB、cgroup 900MB，保证单进程异常先由 V8 或内核回收，而不是撑爆整机。
+# 敏感配置放 /etc/cocoacai/api.env（chmod 600，root:root），不要写进本文件，也不要进 Git。
+
+[Unit]
+Description=Cocoacai inventory API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cocoacai
+Group=cocoacai
+WorkingDirectory=/opt/cocoacai
+
+# 运行参数固化：堆上限 / 线程池 / 上传并发闸门
+Environment=NODE_ENV=production
+Environment=PORT=8000
+Environment=NODE_OPTIONS=--max-old-space-size=512
+Environment=UV_THREADPOOL_SIZE=4
+Environment=UPLOAD_CONCURRENCY=2
+
+# JWT_SECRET、LARK_*、CORS_ORIGINS、PG*、TRUST_PROXY 等全部放这里
+EnvironmentFile=/etc/cocoacai/api.env
+
+ExecStart=/usr/bin/node server/server.js
+
+Restart=always
+RestartSec=3
+# 崩溃重启不应形成紧循环：1 分钟内超过 5 次就停手，等人介入
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+# cgroup 内存上限：超出由内核在该单元内回收，不影响 PostgreSQL
+MemoryHigh=750M
+MemoryMax=900M
+# 极端内存压力下优先牺牲本进程而不是数据库
+OOMScoreAdjust=0
+TasksMax=256
+
+# 最小权限
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cocoacai-api
+
+[Install]
+WantedBy=multi-user.target

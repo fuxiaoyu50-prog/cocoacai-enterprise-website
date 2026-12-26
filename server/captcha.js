@@ -1,5 +1,5 @@
 'use strict';
-// 零依赖图形验证码：4 位数字 SVG，内存存储，一次性校验，附 IP 限流
+// 零依赖图形验证码：4 位数字 SVG，内存存储，一次性校验（IP 限流见 server/ratelimit.js）
 const crypto = require('crypto');
 
 const TTL_MS = 5 * 60 * 1000;
@@ -59,20 +59,4 @@ function verify(id, input) {
   return String(input).trim() === rec.code;
 }
 
-const hits = new Map();
-
-function rateLimited(ip, max, windowMs) {
-  const now = Date.now();
-  const key = String(ip || 'unknown');
-  const arr = (hits.get(key) || []).filter((t) => now - t < windowMs);
-  if (arr.length >= max) {
-    hits.set(key, arr);
-    return true;
-  }
-  arr.push(now);
-  hits.set(key, arr);
-  if (hits.size > 20000) hits.clear();
-  return false;
-}
-
-module.exports = { create, verify, rateLimited };
+module.exports = { create, verify };

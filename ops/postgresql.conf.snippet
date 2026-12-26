@@ -1,0 +1,38 @@
+# 2 核 4 GB 单机 PostgreSQL 参数（T1-P0-6）
+# 依据：docs/V2/CLOUD_INFRASTRUCTURE_PLAN.md 3.4
+# 用法：追加到 postgresql.conf 后重启，再用 SHOW 校验；本模板尚未在真实实例上跑过（T1-P1 建库时执行）。
+# 约束：任一项缺失都可能让峰值内存突破 4 GB，因此这些值属于「必须落地」而非调优建议。
+
+# 只监听本机，公网不暴露 5432
+listen_addresses = 'localhost'
+
+# 内存：4 GB 同机，缓冲池取 12.5%，其余留给系统文件缓存
+shared_buffers = 512MB
+effective_cache_size = 1536MB
+# 宁可落临时文件，也不要内存尖峰（work_mem × 排序/哈希节点数 × 并发会话）
+work_mem = 4MB
+maintenance_work_mem = 128MB
+# 封顶，避免多个 autovacuum worker 各自吃掉 128MB
+autovacuum_work_mem = 64MB
+autovacuum_max_workers = 2
+
+# 连接：应用池 10 + 运维/备份预留；默认 100 会让每连接 ~8MB 私有内存叠加
+max_connections = 20
+# 预留 3 个给超级用户，避免连接打满后连运维都进不来
+superuser_reserved_connections = 3
+
+# WAL 与检查点：控制写入尖峰
+wal_buffers = 16MB
+max_wal_size = 1GB
+min_wal_size = 128MB
+checkpoint_completion_target = 0.9
+
+# 慢查询与锁等待留痕（单位毫秒），便于事后定位
+log_min_duration_statement = 1000
+log_lock_waits = on
+log_temp_files = 10240
+log_line_prefix = '%m [%p] %u@%d '
+
+# 时间与字符集：统一 UTC 存储 + UTF8
+timezone = 'UTC'
+client_encoding = 'UTF8'

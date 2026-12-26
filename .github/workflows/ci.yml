@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: 语法检查与单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      # 零第三方依赖，无需 install；逐个文件做语法检查，避免语法错误进主干
+      - name: 语法检查（仓库内全部 JS）
+        run: |
+          set -e
+          for f in $(git ls-files '*.js'); do
+            echo "check $f"
+            node --check "$f"
+          done
+      - name: 单元测试
+        run: node --test tests/
+
+  secret-scan:
+    name: 密钥扫描（gitleaks）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 个人仓库免费；组织仓库需在仓库 Secrets 配置 GITLEAKS_LICENSE
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
