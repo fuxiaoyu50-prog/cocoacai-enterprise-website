@@ -143,11 +143,13 @@
 ### ProductionBatch
 
 - 主要字段：`batch_no varchar(50)`、`output_sku_id uuid`、`processor_name varchar(200)`、`process text`、`planned_qty numeric(18,3)`、`actual_qty numeric(18,3)`、`unit varchar(20)`、`warehouse_code varchar(50)`、`status text`、`completed_at timestamptz`。
-- 外键：`output_sku_id → SKU`；产出批次由 `InventoryLot.production_batch_id` 指向本表，`batch_no` 唯一。
+- 生产平衡相关字段：`tolerance_pct numeric(6,3)`（完成时从品类默认容差快照，快照后不随配置变化）、`balance_variance_pct numeric(9,4)`（投入与产出折算差异百分比）、`over_tolerance_reason text`、`approved_by uuid`、`approved_at timestamptz`（超差人工确认人/时间）。
+- 外键：`output_sku_id → SKU`、`approved_by → User` 可空；产出批次由 `InventoryLot.production_batch_id` 指向本表，`batch_no` 唯一。
 - 状态：`PLANNED / IN_PROGRESS / COMPLETED / CANCELLED`。
 - 索引：`(output_sku_id, status)`、`completed_at`；结构化投料与产出分别由 ProductionInput、ProductionOutput 关联本批次。
 - `output_sku_id/actual_qty` 保留为主产品计划与汇总口径，多产出的明细事实以 ProductionOutput 为准。
 - 原料消耗、成品产出、库存流水和余额更新必须同事务写入，并以各自 lot 建立谱系。
+- **平衡校验口径（业务已确认）**：品类默认容差在后台按品类维护（字典/品类配置维护，不在代码硬编码）；差异在容差内直接完成；超出容差必须填写 `over_tolerance_reason` 并由有审批权人员确认（写 `approved_by/approved_at`）后方可完成，确认动作记审计。
 
 ### QualityRecord
 
@@ -234,6 +236,7 @@
 - **唯一/索引**：`(import_batch_id, document_type, document_id)` 唯一；建 `(document_id)`、`(import_batch_id, valid_until)` 索引。`document_type = ORIGIN_CERTIFICATE / HEALTH_CERTIFICATE / CUSTOMS_DECLARATION / TEST_REPORT / OTHER`，有效期不得早于签发日期。
 - **保留策略**：进口单证关联与 Document 元数据随谱系永久保留；对象存储文件替换只能新增版本/文件并保留旧关联，不得覆盖历史文件。
 - **并发规则**：关联创建依赖唯一约束幂等去重；有效期和签发信息修订锁定关联行并写审计，文件上传完成前不得提交可见的单证关联。
+- **维护责任（业务已确认）**：进口单证（原产地证明、卫生证明、报关单、检测报告）由**采购/进口**职责人员集中上传并与进口批次绑定；质量部只查看与引用，不负责录入。`document_id` 为空时不视为单证齐全，进口批次完整性校验据此判定。
 
 #### SupplierQualification（supplier_qualifications）
 
@@ -246,7 +249,8 @@
 
 #### ProductSpecification（product_specifications）
 
-- **字段/主外键**：`product_id uuid`、`version_no integer`、`review_status text`、`storage_conditions text`、`shelf_life_value numeric(10,2)`、`shelf_life_unit varchar(20)`、`process_description text`、`public_info jsonb`、`published_by uuid`、`published_at timestamptz`；`product_id → Product`、`published_by → User` 可空。
+- **字段/主外键**：`product_id uuid`、`version_no integer`、`review_status text`、`storage_conditions text`、`shelf_life_value numeric(10,2)`、`shelf_life_unit varchar(20)`、`process_description text`、`public_info jsonb`、`prepared_by uuid`、`published_by uuid`、`published_at timestamptz`；`product_id → Product`、`prepared_by → User`（质量部编制人）、`published_by → User` 可空。
+- **审核流程（业务已确认）**：质量部（Quality）编制并提交 `DRAFT → PENDING_REVIEW`；管理层（Management，或具备审批权并被授予该产品的角色）审核通过后 `PENDING_REVIEW → PUBLISHED`。禁止编制人与发布人为同一人在同一操作内合并完成（服务端按角色校验，非按字段自证）。
 - **唯一/索引**：`(product_id, version_no)` 唯一；对每个产品仅允许一个 `PUBLISHED` 版本的部分唯一索引，并建 `(product_id, review_status)` 索引。状态为 `DRAFT / PENDING_REVIEW / PUBLISHED / OBSOLETE`。
 - **保留策略**：所有规格版本永久保留，`OBSOLETE` 仅表示作废/被替代，不得删除已发布版本及其配料、检测项。
 - **并发规则**：发布时锁定产品并校验版本，旧发布版本转 `OBSOLETE` 与新版本发布在同一事务完成；`PUBLISHED` 版本由触发器或服务层禁止 UPDATE，任何变更只能新建版本。
@@ -264,6 +268,7 @@
 - **唯一/索引**：`(specification_id, test_item)` 唯一；建 `(specification_id, is_public, test_item)` 索引；目标值或上下限至少一项存在，下限不得大于上限。
 - **四要素约束**：任何含量指标必须同时具有数值（目标值或限值）、`unit`、`test_method`、`measurement_basis`；用 CHECK 禁止任一要素为空，计量基准可表达干基/湿基等，但本文不预置具体指标。
 - **保留策略/并发规则**：随规格版本永久保留；仅草稿可编辑，保存与发布共用规格版本行锁，已发布行不可变，变更只能复制到新版本。
+- **对外展示规则（业务已确认）**：默认全部不对外（`is_public` 默认 false），必须逐项人工勾选；对外接口只输出「所属规格版本为 PUBLISHED 且该检测项 is_public=true」的指标，内部工作台不受此限制。未勾选项不得出现在官网、商城及任何公开接口响应中。
 
 ### 6.4 生产与质量
 

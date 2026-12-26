@@ -42,8 +42,9 @@ CLOUD_INFRASTRUCTURE_PLAN.md（208 行）：阿里云/腾讯云/华为云 × 10 
 
 1. 批准安全发布（窗口时间）→ 我按 SECURITY_RELEASE_PLAN 执行并逐项回归。
 2. 批准 release/security-t0 合并 main（GPT/负责人复审后）。
-3. T0.8 第 8 节 4 项业务事项（单证保管/规格审核人/指标公开范围/损耗容差）。
-4. 云厂商与档位选择（可先按 MVP 档询价）。
+3. 云厂商与档位选择（可先按 MVP 档询价）。
+
+**已完成确认（2026-12-26）**：T0.8 四项业务口径已确认并落文档——进口单证由采购/进口集中上传；产品规格由质量部编制、管理层发布（编制人不得自审自发）；检测指标默认内部、逐项 is_public 才对外；生产平衡按品类默认容差（后台维护）且超差需填原因并人工确认。同步更新 DATABASE_DESIGN / DATA_DICTIONARY / RBAC_DESIGN / PERMISSION_MATRIX / ROADMAP / T0_8_REVIEW_REPORT。
 
 ## 9. 是否建议进入 T1
 

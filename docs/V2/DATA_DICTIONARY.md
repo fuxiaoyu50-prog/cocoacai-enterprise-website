@@ -238,8 +238,14 @@
 | 产品规格版本.保质期单位 | ProductSpecification.shelf_life_unit | varchar(20) | 保质期数值的时间单位 |
 | 产品规格版本.加工工艺说明 | ProductSpecification.process_description | text | 经审核的加工工艺说明 |
 | 产品规格版本.对外展示信息 | ProductSpecification.public_info | jsonb | 允许公开的展示字段集合 |
-| 产品规格版本.发布人 | ProductSpecification.published_by | uuid | 可空，外键 User |
+| 产品规格版本.发布人 | ProductSpecification.published_by | uuid | 可空，外键 User；业务确认由管理层执行发布 |
+| 产品规格版本.编制人 | ProductSpecification.prepared_by | uuid | 外键 User；业务确认由质量部编制并提交审核 |
 | 产品规格版本.发布时间 | ProductSpecification.published_at | timestamptz | 已发布版本的发布时间 |
+| 生产批次.容差百分比 | ProductionBatch.tolerance_pct | numeric(6,3) | 完成时从品类默认容差快照，后台按品类维护，代码不硬编码 |
+| 生产批次.平衡差异百分比 | ProductionBatch.balance_variance_pct | numeric(9,4) | 投入与产出折算差异，超容差需人工确认 |
+| 生产批次.超差原因 | ProductionBatch.over_tolerance_reason | text | 超出容差时必填的说明 |
+| 生产批次.超差确认人 | ProductionBatch.approved_by | uuid | 可空外键 User，超差人工确认人 |
+| 生产批次.超差确认时间 | ProductionBatch.approved_at | timestamptz | 超差人工确认时间，记审计 |
 | 规格配料.配料行ID | SpecIngredient.id | uuid | 主键 |
 | 规格配料.所属规格版本 | SpecIngredient.specification_id | uuid | 外键 ProductSpecification |
 | 规格配料.配料名称 | SpecIngredient.ingredient_name | varchar(200) | 同一规格版本内唯一 |

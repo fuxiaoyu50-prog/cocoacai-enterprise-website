@@ -49,9 +49,13 @@ refresh_sessions、idempotency_keys、outbox_events、inventory_balances、origi
 - T1 必须交付 Redis 集中限流、Outbox 投递与死信处理、库存余额对账任务。
 - 超管迁移核验清单成为 T1 验收硬指标。
 
-## 8. 需要负责人确认的业务事项
+## 8. 需要负责人确认的业务事项（已于 2026-12-26 确认并落地）
 
-1. 原产地/进口单证的实际留存形式（扫描件来源与保管人），决定 Document 录入责任。
-2. 产品技术规格版本的审核责任人（谁发布规格）。
-3. 检测指标是否对外展示的范围（spec_test_items.is_public）。
-4. 生产损耗平衡校验的容差口径（建议按企业现行规则，未代定数值）。
+| # | 事项 | 确认结论 | 落地位置 |
+|---|---|---|---|
+| 1 | 进口单证（原产地证/卫生证/报关单/检测报告）录入责任 | **采购/进口职责人员集中上传**并与进口批次绑定；质量部只查看与引用；`document_id` 为空视为单证不齐 | DATABASE_DESIGN ImportDocument「维护责任」；PERMISSION_MATRIX「原产地与进口单证」行 |
+| 2 | 产品技术规格版本审核发布责任人 | **质量部编制并提交，管理层发布**；编制人不得自审自发；已发布版本不可改只能新建版本 | DATABASE_DESIGN ProductSpecification（新增 prepared_by + 审核流程）；DATA_DICTIONARY；PERMISSION_MATRIX「产品规格版本」行 |
+| 3 | 检测指标对外展示范围 | **默认全部内部，逐项勾选 is_public 才对外**；对外接口只输出「PUBLISHED 版本 + is_public=true」的指标 | DATABASE_DESIGN SpecTestItem「对外展示规则」；DATA_DICTIONARY |
+| 4 | 生产投料产出平衡校验容差 | **按品类设默认容差（后台维护，不硬编码）**，容差内直接完成；超差须填原因并由有审批权人员确认（记录确认人与时间、记审计），容差在批次完成时快照 | DATABASE_DESIGN ProductionBatch（新增 5 个字段 + 平衡校验口径）；DATA_DICTIONARY；PERMISSION_MATRIX「生产完成」「品类容差配置」行 |
+
+仍待确认（不影响 T1 设计启动，需在对应业务上线前给出）：供应商资质审核默认责任方是否确定为质量部（当前按 QA 审核、PUR 提交设计）。
