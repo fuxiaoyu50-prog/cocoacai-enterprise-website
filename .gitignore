@@ -5,6 +5,13 @@ dist/
 .screenshots/
 exec.json
 .env
+.env.*
+!.env.example
 *.log
+*.pem
+*.key
+.pgpass
+*.dump
+backups/
 .DS_Store
 Thumbs.db
