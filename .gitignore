@@ -8,6 +8,7 @@ exec.json
 .env.*
 !.env.example
 *.log
+!docs/V2/evidence/*.log
 *.pem
 *.key
 .pgpass

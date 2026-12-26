@@ -21,6 +21,7 @@ function createFailureLimiter(opts = {}) {
   const maxFailures = Number(opts.maxFailures) > 0 ? Number(opts.maxFailures) : 5;
   const windowMs = Number(opts.windowMs) > 0 ? Number(opts.windowMs) : 10 * 60 * 1000;
   const lockMs = Number(opts.lockMs) > 0 ? Number(opts.lockMs) : 10 * 60 * 1000;
+  const maxKeys = Number(opts.maxKeys) > 0 ? Number(opts.maxKeys) : MAX_KEYS;
   // 时钟可注入：生产用 Date.now，测试用可控时钟，避免依赖真实计时的脆弱用例
   const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const hits = new Map();
@@ -31,36 +32,66 @@ function createFailureLimiter(opts = {}) {
     r.fails = r.fails.filter((t) => clock() - t < windowMs);
     return r;
   }
-  // 淘汰策略（两段式，均在容量压力或周期性时机触发，避免每请求 O(n) 全表扫描）：
-  // 1) 时间清理：失败记录全部过期且未锁定的 key 直接删除，避免历史 key 永久留存；
-  // 2) 容量兜底：仍超过 MAX_KEYS 时，按「最近活跃时间」从旧到新淘汰到上限以内。
-  //    不整表清空——清空等于把所有计数归零，攻击者可用大量随机 key 触发后绕过限流。
+  // 周期清理只负责过期数据；容量硬上限由新 key 写入前的 makeRoom() 保证。
   function sweep() {
     const now = clock();
     for (const [k, v] of hits) {
       const alive = v.fails.some((t) => now - t < windowMs);
       if (!alive && v.lockedUntil <= now) hits.delete(k);
     }
-    if (hits.size <= MAX_KEYS) return;
-    // 容量兜底：绝不淘汰「正在锁定中」的 key，否则攻击者可用大量随机 key 把有效锁定冲掉。
-    // 其余按最近活跃时间从旧到新淘汰。
-    const candidates = Array.from(hits.entries())
-      .filter(([, v]) => v.lockedUntil <= now)
-      .sort((a, b) => (a[1].lastActive || 0) - (b[1].lastActive || 0));
-    for (const [k] of candidates) {
-      if (hits.size <= MAX_KEYS) break;
-      hits.delete(k);
+  }
+
+  // 新 key 准入：先清过期项，再淘汰最久未活跃的未锁定项。
+  // 若所有现存 key 都在锁定中，返回 false：调用方必须拒绝新 key，而不是继续扩容或洗掉旧锁定。
+  function makeRoom(now) {
+    let oldestKey = null;
+    let oldestActive = Infinity;
+    for (const [k, v] of hits) {
+      const alive = v.fails.some((t) => now - t < windowMs);
+      if (!alive && v.lockedUntil <= now) {
+        hits.delete(k);
+        if (hits.size < maxKeys) return true;
+      } else if (v.lockedUntil <= now && (v.lastActive || 0) < oldestActive) {
+        oldestKey = k;
+        oldestActive = v.lastActive || 0;
+      }
     }
+    if (hits.size < maxKeys) return true;
+    if (oldestKey !== null) {
+      hits.delete(oldestKey);
+      return true;
+    }
+    return false;
+  }
+
+  // 全部 key 锁定时，对新 key fail-closed，并返回最早可能解除容量饱和的等待时间。
+  function saturatedRetryAfter(now) {
+    let earliest = Infinity;
+    for (const v of hits.values()) {
+      if (v.lockedUntil <= now) return 0;
+      earliest = Math.min(earliest, v.lockedUntil - now);
+    }
+    return Number.isFinite(earliest) ? Math.max(1, earliest) : 0;
   }
 
   return {
     async check(key) {
-      const r = rec(key);
-      const wait = r.lockedUntil - clock();
+      const now = clock();
+      const r = hits.get(key);
+      if (!r) {
+        if (hits.size >= maxKeys) {
+          const wait = saturatedRetryAfter(now);
+          if (wait > 0) return { allowed: false, retryAfterMs: wait };
+        }
+        return { allowed: true, retryAfterMs: 0 };
+      }
+      r.fails = r.fails.filter((t) => now - t < windowMs);
+      const wait = r.lockedUntil - now;
       return wait > 0 ? { allowed: false, retryAfterMs: wait } : { allowed: true, retryAfterMs: 0 };
     },
     async fail(key) {
       const now = clock();
+      if (!hits.has(key) && hits.size >= maxKeys && !makeRoom(now)) return;
       const r = rec(key);
       r.fails.push(now);
       r.lastActive = now;
@@ -70,7 +101,7 @@ function createFailureLimiter(opts = {}) {
       }
       hits.set(key, r);
       calls += 1;
-      if (calls % SWEEP_EVERY === 0 || hits.size > MAX_KEYS) sweep();
+      if (calls % SWEEP_EVERY === 0) sweep();
     },
     async ok(key) {
       hits.delete(key);
@@ -88,28 +119,33 @@ function createFixedWindowLimiter(opts = {}) {
   const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const buckets = new Map();
 
-  // 容量保护：先清过期窗口，仍超限则按「窗口到期时间」从旧到新淘汰到上限。
-  // 绝不能整表 clear()：那会把所有用户计数归零，攻击者用大量随机 key 打满容量即可解除限流。
-  function prune(now) {
+  // 新 key 写入前保证容量：先清过期窗口，再淘汰一个未达阈值的新窗口。
+  // 若所有现存 key 都在限流中，返回拒绝结果，绝不入表，也不淘汰现有限流状态。
+  function makeRoom(now) {
     for (const [k, v] of buckets) {
       if (v.resetAt <= now) buckets.delete(k);
     }
-    if (buckets.size <= maxKeys) return;
-    // 容量兜底：优先淘汰「未达限流阈值」且窗口最新（刚出现）的 key。
-    // 正在限流中的 key 必须保留——否则攻击者用大量随机 key 冲容量即可把生效的限流洗掉。
+    if (buckets.size < maxKeys) return null;
     const candidates = Array.from(buckets.entries())
       .filter(([, v]) => v.count < v.limit)
       .sort((a, b) => b[1].resetAt - a[1].resetAt);
-    for (const [k] of candidates) {
-      if (buckets.size <= maxKeys) break;
-      buckets.delete(k);
+    if (candidates.length) {
+      buckets.delete(candidates[0][0]);
+      return null;
     }
+    let earliest = Infinity;
+    for (const v of buckets.values()) earliest = Math.min(earliest, v.resetAt - now);
+    return { allowed: false, retryAfterMs: Math.max(1, earliest) };
   }
 
   return {
     async hit(key, max, windowMs) {
       const now = clock();
       let b = buckets.get(key);
+      if (!b && buckets.size >= maxKeys) {
+        const denied = makeRoom(now);
+        if (denied) return denied;
+      }
       if (!b || b.resetAt <= now) b = { count: 0, resetAt: now + windowMs, limit: max };
       if (b.count >= max) {
         buckets.set(key, b);
@@ -117,7 +153,6 @@ function createFixedWindowLimiter(opts = {}) {
       }
       b.count += 1;
       buckets.set(key, b);
-      if (buckets.size > maxKeys) prune(now);
       return { allowed: true, retryAfterMs: 0 };
     },
     // 观测用：当前留存 key 数

@@ -82,6 +82,46 @@ test('失败计数限流：过期 key 会被主动清理，不会永久留存', 
   assert.strictEqual((await lim.check('old-0')).allowed, true, '过期后应重新允许尝试');
 });
 
+test('失败计数限流：全部 key 锁定时容量仍有硬上限，新 key 被拒绝且旧锁定保留', async () => {
+  const now = fakeClock();
+  const lim = createFailureLimiter({ maxFailures: 1, windowMs: 1000, lockMs: 60000, maxKeys: 3, now });
+  for (const key of ['a', 'b', 'c']) await lim.fail(key);
+  assert.strictEqual(lim.size(), 3);
+
+  // 最坏情况：攻击者持续制造全新 key，且所有现存 key 均处于锁定状态。
+  for (let i = 0; i < 100; i += 1) {
+    const res = await lim.check(`flood-${i}`);
+    assert.strictEqual(res.allowed, false, '容量饱和且全部锁定时，新 key 必须 fail-closed');
+    assert.ok(res.retryAfterMs > 0 && res.retryAfterMs <= 60000);
+    await lim.fail(`flood-${i}`); // 即使调用方绕过 check 直接写失败，也不能入表
+    assert.ok(lim.size() <= 3, `容量不得越界，当前 ${lim.size()}`);
+  }
+  assert.strictEqual((await lim.check('a')).allowed, false, '已有锁定不得被容量压力洗掉');
+
+  now.advance(60001);
+  assert.strictEqual((await lim.check('after')).allowed, true, '锁定到期后应恢复新 key 准入');
+  await lim.fail('after');
+  assert.ok(lim.size() <= 3);
+});
+
+test('固定窗口限流：全部 key 达阈值时新 key 被拒绝且容量不越界', async () => {
+  const now = fakeClock();
+  const lim = createFixedWindowLimiter({ maxKeys: 3, now });
+  for (const key of ['a', 'b', 'c']) {
+    assert.strictEqual((await lim.hit(key, 1, 60000)).allowed, true);
+  }
+  for (let i = 0; i < 100; i += 1) {
+    const res = await lim.hit(`flood-${i}`, 1, 60000);
+    assert.strictEqual(res.allowed, false, '所有 key 均达阈值时，新 key 不得继续入表');
+    assert.ok(res.retryAfterMs > 0 && res.retryAfterMs <= 60000);
+    assert.ok(lim.size() <= 3, `容量不得越界，当前 ${lim.size()}`);
+  }
+  assert.strictEqual((await lim.hit('a', 1, 60000)).allowed, false, '现有限流状态必须保留');
+  now.advance(60001);
+  assert.strictEqual((await lim.hit('after', 1, 60000)).allowed, true, '窗口结束后应恢复');
+  assert.ok(lim.size() <= 3);
+});
+
 test('限流接口为异步（可被 Redis 实现替换）', () => {
   const lim = createFailureLimiter();
   const res = lim.check('k');
