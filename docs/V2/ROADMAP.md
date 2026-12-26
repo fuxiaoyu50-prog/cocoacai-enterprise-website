@@ -16,7 +16,7 @@ T0 总体设计经负责人评审后**冻结为基线 v1.0**。自本日起不�
 | --- | --- | --- | --- |
 | P0-1 限流抽象层 | 已完成 | `server/ratelimit.js`（异步接口，内存实现） | `tests/ratelimit.test.js` 4 项通过 |
 | P0-2 上传内存治理 | 已完成（并发闸门 + 首块魔术字节校验 + 20MB 上限；**未实现真正流式**） | `server/security.js`（`readUpload` / `createConcurrencyGate`） | `tests/security.test.js` 2 项通过 |
-| P0-3 CI | 已完成 | `.github/workflows/ci.yml`（语法检查 + 单测 + gitleaks） | 待网络恢复推送后首次运行 |
+| P0-3 CI | 已完成 | `.github/workflows/ci.yml`（语法检查 + 单测 + gitleaks） | 首次运行即发现并修复 2 处问题后转绿（2026-12-26，提交 `6de10b2`），两个 job 均 success |
 | P0-4 安全验证脚本 | 已完成 | `scripts/security-check.js` | 线上执行：7 PASS / 0 FAIL / 2 SKIP（无 admin token） |
 | P0-5 备份恢复演练脚本 | 脚本就绪，**未在真实 PG 执行** | `scripts/pg-backup-restore-drill.sh` | 待 T1-P1 建库后跑首轮 |
 | P0-6 运行参数固化 | 模板就绪 | `ops/postgresql.conf.snippet`、`ops/cocoacai-api.service`、`ops/postgresql-memory.conf`、`ops/sysctl-2c4g.conf` | 待服务器就位后落地并 `SHOW` 校验 |
