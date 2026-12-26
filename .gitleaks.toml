@@ -1,0 +1,11 @@
+# gitleaks 配置：在默认规则基础上，仅豁免一处已确认的误报，不放宽其他扫描。
+#
+# 豁免说明：scripts/security-check.js 需要向登录接口发送"错误口令"来验证限流是否生效，
+# 早期版本使用了固定字面量，被 generic-api-key 规则判为疑似密钥。它不是任何服务的凭据，
+# 且已存在于历史提交（0faf911、6c7ca41）中，因此按值精确豁免，而不是整文件跳过。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "安全验证脚本中的固定错误口令为测试探针，不构成凭据泄漏"
+regexes = ['''wrong-pass-9f3a''']

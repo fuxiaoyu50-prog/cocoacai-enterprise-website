@@ -19,16 +19,18 @@ function createFailureLimiter(opts = {}) {
   const maxFailures = Number(opts.maxFailures) > 0 ? Number(opts.maxFailures) : 5;
   const windowMs = Number(opts.windowMs) > 0 ? Number(opts.windowMs) : 10 * 60 * 1000;
   const lockMs = Number(opts.lockMs) > 0 ? Number(opts.lockMs) : 10 * 60 * 1000;
+  // 时钟可注入：生产用 Date.now，测试用可控时钟，避免依赖真实计时的脆弱用例
+  const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const hits = new Map();
 
   function rec(key) {
     const r = hits.get(key) || { fails: [], lockedUntil: 0 };
-    r.fails = r.fails.filter((t) => Date.now() - t < windowMs);
+    r.fails = r.fails.filter((t) => clock() - t < windowMs);
     return r;
   }
   function prune() {
     if (hits.size <= MAX_KEYS) return;
-    const now = Date.now();
+    const now = clock();
     for (const [k, v] of hits) {
       if (!v.fails.length && v.lockedUntil <= now) hits.delete(k);
     }
@@ -37,14 +39,14 @@ function createFailureLimiter(opts = {}) {
   return {
     async check(key) {
       const r = rec(key);
-      const wait = r.lockedUntil - Date.now();
+      const wait = r.lockedUntil - clock();
       return wait > 0 ? { allowed: false, retryAfterMs: wait } : { allowed: true, retryAfterMs: 0 };
     },
     async fail(key) {
       const r = rec(key);
-      r.fails.push(Date.now());
+      r.fails.push(clock());
       if (r.fails.length >= maxFailures) {
-        r.lockedUntil = Date.now() + lockMs;
+        r.lockedUntil = clock() + lockMs;
         r.fails = [];
       }
       hits.set(key, r);
@@ -59,6 +61,7 @@ function createFailureLimiter(opts = {}) {
 // 固定窗口计数限流：用于公开接口（验证码、下单、查询、注册等）的粗粒度防刷
 function createFixedWindowLimiter(opts = {}) {
   const maxKeys = Number(opts.maxKeys) > 0 ? Number(opts.maxKeys) : MAX_KEYS;
+  const clock = typeof opts.now === 'function' ? opts.now : Date.now;
   const buckets = new Map();
 
   function prune(now) {
@@ -70,7 +73,7 @@ function createFixedWindowLimiter(opts = {}) {
 
   return {
     async hit(key, max, windowMs) {
-      const now = Date.now();
+      const now = clock();
       let b = buckets.get(key);
       if (!b || b.resetAt <= now) b = { count: 0, resetAt: now + windowMs };
       if (b.count >= max) {

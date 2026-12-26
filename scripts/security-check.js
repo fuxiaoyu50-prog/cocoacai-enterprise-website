@@ -106,13 +106,15 @@ async function checkForgedToken() {
 
 async function checkLoginRateLimit() {
   const username = `probe_${Date.now().toString(36)}`;
+  // 每次运行生成随机错误口令，既更接近真实爆破，也避免固定字符串被密钥扫描误判
+  const wrongPwd = `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   const statuses = [];
   try {
     for (let i = 0; i < 6; i += 1) {
       const r = await http('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password: 'wrong-pass-9f3a' }),
+        body: JSON.stringify({ username, password: wrongPwd }),
       });
       statuses.push(r.status);
       if (r.status === 429) return record('登录失败限流', 'PASS', `第 ${i + 1} 次已被 429 拦截（顺序：${statuses.join(',')}）`);
