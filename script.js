@@ -281,7 +281,7 @@ const I18N = {
 };
 
 /* ---------------- 产品数据 ---------------- */
-const PRODUCTS = [
+let PRODUCTS = [
   /* ---------- 巴西莓浆 · 汁 ---------- */
   {
     cat: 'pulp',
@@ -511,7 +511,7 @@ PRODUCTS.forEach((p) => {
 });
 
 /* ---------------- 产品系列（首页默认只展示系列，不展开全部产品） ---------------- */
-const SERIES = [
+let SERIES = [
   { id: 'raw', no: '01', colors: ['#2E5B32', '#17301A'] },
   { id: 'powder', no: '02', colors: ['#5A2A6B', '#2A0E33'] },
   { id: 'pulp', no: '03', colors: ['#4C1050', '#2A0726'] },
@@ -549,38 +549,46 @@ let currentSeries = null;
 
 const $ = (sel) => document.querySelector(sel);
 const dict = () => I18N[currentLang];
+const esc = (value) => String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const localized = (obj) => String((obj && (obj[currentLang] || obj.zh || obj.en)) || '');
+const safeColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
+const safeImage = (value) => {
+  const src = String(value || '');
+  return /^(?:\/?assets\/|https:\/\/)[^<>"']+$/i.test(src) ? src : '';
+};
 
 /* ---------------- 渲染产品 ---------------- */
 function productCard(p) {
   const t = dict();
-  const L = (obj) => (obj && obj[currentLang]) || '';
-  const isMini = !p.spec;
-
+  const name = p.name || {};
+  const colors = p.colors || [];
+  const image = safeImage(p.img);
+  const hasSpec = p.spec && (p.spec.zh || p.spec.en);
   const rows = [];
-  if (p.spec) {
-    rows.push(`<div><dt>${t['spec.spec']}</dt><dd>${L(p.spec)}</dd></div>`);
-    rows.push(`<div><dt>${t['spec.ing']}</dt><dd>${L(p.ing)}</dd></div>`);
-    rows.push(`<div><dt>${t['spec.store']}</dt><dd>${L(p.store)}</dd></div>`);
-    rows.push(`<div><dt>${t['spec.look']}</dt><dd>${L(p.look)}</dd></div>`);
-    rows.push(`<div><dt>${t['spec.flavor']}</dt><dd>${L(p.flavor)}</dd></div>`);
+  if (hasSpec) {
+    rows.push(`<div><dt>${esc(t['spec.spec'])}</dt><dd>${esc(localized(p.spec))}</dd></div>`);
+    rows.push(`<div><dt>${esc(t['spec.ing'])}</dt><dd>${esc(localized(p.ing))}</dd></div>`);
+    rows.push(`<div><dt>${esc(t['spec.store'])}</dt><dd>${esc(localized(p.store))}</dd></div>`);
+    rows.push(`<div><dt>${esc(t['spec.look'])}</dt><dd>${esc(localized(p.look))}</dd></div>`);
+    rows.push(`<div><dt>${esc(t['spec.flavor'])}</dt><dd>${esc(localized(p.flavor))}</dd></div>`);
   }
 
-  const apps = p.apps ? `<div class="p-apps">${p.apps.map(a => `<span>${L(a)}</span>`).join('')}</div>` : '';
-  const temp = p.temp ? `<span class="p-temp">${L(p.temp)}</span>` : '';
+  const apps = p.apps && p.apps.length ? `<div class="p-apps">${p.apps.map(a => `<span>${esc(localized(a))}</span>`).join('')}</div>` : '';
+  const temp = p.temp && (p.temp.zh || p.temp.en) ? `<span class="p-temp">${esc(localized(p.temp))}</span>` : '';
+  const primaryName = localized(name);
+  const secondaryName = currentLang === 'zh' ? (name.en || name.zh) : (name.zh || name.en);
 
   return `
     <article class="p-card">
-      <div class="p-swatch${p.img ? ' has-photo' : ''}" style="--c1:${p.colors[0]};--c2:${p.colors[1]}">
-        ${p.img ? `<img class="p-photo" src="${p.img}" alt="${L(p.name)}" loading="lazy">` : ''}
-        <span class="p-cat">${L(p.label)}</span>
+      <div class="p-swatch${image ? ' has-photo' : ''}" style="--c1:${safeColor(colors[0], '#4C1050')};--c2:${safeColor(colors[1], '#2A0726')}">
+        ${image ? `<img class="p-photo" src="${esc(image)}" alt="${esc(primaryName)}" loading="lazy">` : ''}
+        <span class="p-cat">${esc(localized(p.label))}</span>
         ${temp}
       </div>
       <div class="p-body">
-        <h3 class="p-name">${L(p.name)}</h3>
-        <p class="p-name-en">${currentLang === 'zh' ? p.name.en : p.name.zh}</p>
-        ${isMini
-          ? `<p class="p-mini-note">${t.quoteOnly}</p>`
-          : `<dl class="p-specs">${rows.join('')}</dl>`}
+        <h3 class="p-name">${esc(primaryName)}</h3>
+        <p class="p-name-en">${esc(secondaryName)}</p>
+        ${hasSpec ? `<dl class="p-specs">${rows.join('')}</dl>` : `<p class="p-mini-note">${esc(t.quoteOnly)}</p>`}
         ${apps}
       </div>
     </article>`;
@@ -591,21 +599,31 @@ function seriesProducts(id) {
   return PRODUCTS.filter(p => p.series === id);
 }
 
+function seriesText(series, key) {
+  const t = dict();
+  if (key === 'name' && series.name) return localized(series.name) || series.id;
+  if (key === 'desc' && series.desc) return localized(series.desc);
+  if (key === 'en' && series.eyebrow) return series.eyebrow;
+  return t[`series.${series.id}.${key}`] || '';
+}
+
 function renderSeries() {
   const grid = $('#seriesGrid');
   const t = dict();
-  grid.innerHTML = SERIES.map(s => {
+  const colors = ['#2E5B32', '#17301A'];
+  grid.innerHTML = SERIES.map((s, index) => {
     const list = seriesProducts(s.id);
-    const names = list.slice(0, 3).map(p => p.name[currentLang]).join(' · ');
+    const names = list.slice(0, 3).map(p => localized(p.name)).join(' · ');
+    const palette = s.colors || colors;
     return `
-      <button type="button" class="series-card${currentSeries === s.id ? ' is-active' : ''}" data-series="${s.id}" style="--c1:${s.colors[0]};--c2:${s.colors[1]}" aria-expanded="${currentSeries === s.id}">
-        <span class="series-no">${s.no}</span>
-        <span class="series-en">${t[`series.${s.id}.en`]}</span>
-        <span class="series-name">${t[`series.${s.id}.name`]}</span>
-        <span class="series-desc">${t[`series.${s.id}.desc`]}</span>
-        <span class="series-represent"><em>${t['prod.represent']}</em>${names}</span>
+      <button type="button" class="series-card${currentSeries === s.id ? ' is-active' : ''}" data-series="${esc(s.id)}" style="--c1:${safeColor(palette[0], colors[0])};--c2:${safeColor(palette[1], colors[1])}" aria-expanded="${currentSeries === s.id}">
+        <span class="series-no">${esc(s.no || String(index + 1).padStart(2, '0'))}</span>
+        <span class="series-en">${esc(seriesText(s, 'en'))}</span>
+        <span class="series-name">${esc(seriesText(s, 'name'))}</span>
+        <span class="series-desc">${esc(seriesText(s, 'desc'))}</span>
+        <span class="series-represent"><em>${esc(t['prod.represent'])}</em>${esc(names)}</span>
         <span class="series-meta">
-          <span class="series-count">${t.count.replace('{n}', list.length)}</span>
+          <span class="series-count">${esc(t.count.replace('{n}', list.length))}</span>
           <span class="series-arrow" aria-hidden="true">→</span>
         </span>
       </button>`;
@@ -616,7 +634,7 @@ function renderSeriesDetail(id) {
   const s = SERIES.find(x => x.id === id);
   if (!s) return;
   const list = seriesProducts(id);
-  $('#seriesDetailTitle').textContent = `${dict()[`series.${id}.name`]} · ${dict().count.replace('{n}', list.length)}`;
+  $('#seriesDetailTitle').textContent = `${seriesText(s, 'name')} · ${dict().count.replace('{n}', list.length)}`;
   const grid = $('#catalogGrid');
   grid.innerHTML = list.map(productCard).join('');
   $('#seriesDetail').classList.remove('hidden');
@@ -640,6 +658,30 @@ function closeSeries() {
   currentSeries = null;
   $('#seriesDetail').classList.add('hidden');
   renderSeries();
+}
+
+// 优先读取工作台维护的公开目录；接口未配置或暂不可用时，保留当前页面内置目录。
+async function loadPublicCatalog() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch('/api/public/catalog', { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`catalog ${res.status}`);
+    const data = await res.json();
+    if (!Array.isArray(data.series) || !Array.isArray(data.products)) throw new Error('invalid catalog');
+    SERIES = data.series;
+    PRODUCTS = data.products;
+    if (currentSeries && !SERIES.some((s) => s.id === currentSeries)) {
+      currentSeries = null;
+      $('#seriesDetail').classList.add('hidden');
+    }
+    renderSeries();
+    if (currentSeries) renderSeriesDetail(currentSeries);
+  } catch (e) {
+    console.info('公开产品目录暂不可用，已使用页面内置目录。');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /* ---------------- 语言切换 ---------------- */
@@ -729,6 +771,7 @@ function init() {
 
   /* 初始语言 */
   applyLang(currentLang);
+  loadPublicCatalog();
 
   /* 给静态模块加出现动画 */
   ['#about .about-grid', '#business .biz-grid', '#supply .supply-grid',

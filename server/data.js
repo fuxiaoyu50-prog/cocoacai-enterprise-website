@@ -3,6 +3,7 @@ const lark = require('./lark');
 const { hashPassword, verifyPassword } = require('./auth');
 const smtp = require('./smtp');
 const wx = require('./wx');
+const catalogSeed = require('./catalog-seed');
 
 const TABLES = {
   bonded: process.env.TABLE_BONDED || '',
@@ -21,6 +22,8 @@ const TABLES = {
   orders: process.env.TABLE_ORDERS || '',
   sales: process.env.TABLE_SALES || '',
   production: process.env.TABLE_PRODUCTION || '',
+  website_products: process.env.TABLE_WEBSITE_PRODUCTS || '',
+  website_series: process.env.TABLE_WEBSITE_SERIES || '',
   // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
   shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
   shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
@@ -44,11 +47,12 @@ const PERMISSIONS = [
   { key: 'stats', label: '汇总统计查看' },
   { key: 'sales', label: '销售管理' },
   { key: 'production', label: '生产使用明细' },
+  { key: 'product_edit', label: '官网产品中心（系列/产品）' },
   { key: 'shop', label: '氧芙商城（商品/订单/客户）' },
 ];
 const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
 const DEFAULT_PERMS_BY_ROLE = {
-  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'shop'],
+  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'shop'],
   bonded: ['bonded_edit', 'ship_apply', 'stats'],
 };
 const SUPER_USERNAME = '傅小渝';
@@ -3682,6 +3686,321 @@ async function adminUpdateShopCustomer(actor, id, body) {
   return { ok: true };
 }
 
+// ---------- 官网产品中心（系列 / 产品） ----------
+const WEBSITE_PRODUCT_FIELDS = [
+  ['产品编码', 1], ['系列编码', 1], ['中文名称', 1], ['英文名称', 1], ['中文标签', 1], ['英文标签', 1],
+  ['中文储运', 1], ['英文储运', 1], ['主图', 1], ['主色', 1], ['辅色', 1],
+  ['中文规格', 1], ['英文规格', 1], ['中文配料', 1], ['英文配料', 1], ['中文贮存', 1], ['英文贮存', 1],
+  ['中文观感', 1], ['英文观感', 1], ['中文风味', 1], ['英文风味', 1], ['应用方向', 1],
+  ['排序', 2], ['上架状态', 1], ['创建时间', 1], ['更新时间', 1],
+];
+const WEBSITE_SERIES_FIELDS = [
+  ['系列编码', 1], ['中文名称', 1], ['英文名称', 1], ['英文标题', 1], ['中文描述', 1], ['英文描述', 1],
+  ['主色', 1], ['辅色', 1], ['排序', 2], ['上架状态', 1], ['创建时间', 1], ['更新时间', 1],
+];
+const WEBSITE_TABLE_META = {
+  website_products: { name: '官网产品', fields: WEBSITE_PRODUCT_FIELDS },
+  website_series: { name: '官网产品系列', fields: WEBSITE_SERIES_FIELDS },
+};
+const websiteTablePromises = {};
+
+function localizedField(zh, en) { return { zh: String(zh || ''), en: String(en || '') }; }
+function normalizeCatalogColor(value, fallback) {
+  const color = String(value || '').trim();
+  if (!color) return fallback;
+  if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('颜色请使用 6 位十六进制值，如 #4C1050');
+  return color.toUpperCase();
+}
+function normalizeCatalogImage(value) {
+  const image = String(value || '').trim();
+  if (!image) return '';
+  if (/^https:\/\/[^\s<>]+$/i.test(image)) return image;
+  const rel = image.replace(/^\//, '');
+  if (rel.includes('..') || rel.includes('\\') || !/^assets\/[^?#<>]+\.(?:jpe?g|png|webp)$/i.test(rel)) {
+    throw new Error('图片请选择素材库文件，或填写 https:// 图片地址');
+  }
+  return `/${rel}`;
+}
+function parseCatalogApps(value) {
+  let list = value;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return [];
+    if (text.startsWith('[')) {
+      try { list = JSON.parse(text); } catch (_) { throw new Error('应用方向格式不正确'); }
+    } else list = text.split(/\n+/);
+  }
+  if (!Array.isArray(list)) throw new Error('应用方向格式不正确');
+  return list.map((item) => {
+    if (item && typeof item === 'object') return { zh: String(item.zh || '').trim(), en: String(item.en || '').trim() };
+    const parts = String(item || '').split('|');
+    return { zh: String(parts[0] || '').trim(), en: String(parts.slice(1).join('|') || '').trim() };
+  }).filter((item) => item.zh || item.en).slice(0, 30);
+}
+function normalizeCatalogStatus(value) {
+  const status = String(value || '').trim();
+  if (status !== '上架' && status !== '下架') throw new Error('上架状态只能选择上架或下架');
+  return status;
+}
+function websiteProductFields(body) {
+  const fields = {};
+  const textKeys = [
+    '系列编码', '中文名称', '英文名称', '中文标签', '英文标签', '中文储运', '英文储运',
+    '中文规格', '英文规格', '中文配料', '英文配料', '中文贮存', '英文贮存',
+    '中文观感', '英文观感', '中文风味', '英文风味',
+  ];
+  for (const key of textKeys) {
+    if (body[key] === undefined) continue;
+    const value = String(body[key] || '').trim();
+    if (value.length > 10000) throw new Error(`${key}内容过长`);
+    fields[key] = value;
+  }
+  if (body['主图'] !== undefined) fields['主图'] = normalizeCatalogImage(body['主图']);
+  if (body['主色'] !== undefined) fields['主色'] = normalizeCatalogColor(body['主色'], '#4C1050');
+  if (body['辅色'] !== undefined) fields['辅色'] = normalizeCatalogColor(body['辅色'], '#2A0726');
+  if (body['应用方向'] !== undefined) fields['应用方向'] = JSON.stringify(parseCatalogApps(body['应用方向']));
+  if (body['排序'] !== undefined) {
+    const sort = Number(body['排序']);
+    if (!Number.isFinite(sort)) throw new Error('排序必须是数字');
+    fields['排序'] = Math.max(-999999, Math.min(999999, sort));
+  }
+  if (body['上架状态'] !== undefined) fields['上架状态'] = normalizeCatalogStatus(body['上架状态']);
+  if (fields['中文名称'] !== undefined && !fields['中文名称']) throw new Error('请填写产品中文名称');
+  if (fields['系列编码'] !== undefined && !fields['系列编码']) throw new Error('请选择所属系列');
+  return fields;
+}
+function websiteSeriesFields(body) {
+  const fields = {};
+  const textKeys = ['系列编码', '中文名称', '英文名称', '英文标题', '中文描述', '英文描述'];
+  for (const key of textKeys) {
+    if (body[key] === undefined) continue;
+    const value = String(body[key] || '').trim();
+    if (value.length > 10000) throw new Error(`${key}内容过长`);
+    fields[key] = value;
+  }
+  if (fields['系列编码'] !== undefined && !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(fields['系列编码'])) {
+    throw new Error('系列编码需为 1-32 位小写字母、数字、连字符或下划线');
+  }
+  if (fields['中文名称'] !== undefined && !fields['中文名称']) throw new Error('请填写系列中文名称');
+  if (body['主色'] !== undefined) fields['主色'] = normalizeCatalogColor(body['主色'], '#2E5B32');
+  if (body['辅色'] !== undefined) fields['辅色'] = normalizeCatalogColor(body['辅色'], '#17301A');
+  if (body['排序'] !== undefined) {
+    const sort = Number(body['排序']);
+    if (!Number.isFinite(sort)) throw new Error('排序必须是数字');
+    fields['排序'] = Math.max(-999999, Math.min(999999, sort));
+  }
+  if (body['上架状态'] !== undefined) fields['上架状态'] = normalizeCatalogStatus(body['上架状态']);
+  return fields;
+}
+function websiteProductOfRow(row) {
+  const f = row.fields || {};
+  return {
+    id: row.record_id,
+    code: String(f['产品编码'] || ''),
+    series: String(f['系列编码'] || ''),
+    name: localizedField(f['中文名称'], f['英文名称']),
+    label: localizedField(f['中文标签'], f['英文标签']),
+    temp: localizedField(f['中文储运'], f['英文储运']),
+    colors: [String(f['主色'] || '#4C1050'), String(f['辅色'] || '#2A0726')],
+    spec: localizedField(f['中文规格'], f['英文规格']),
+    ing: localizedField(f['中文配料'], f['英文配料']),
+    store: localizedField(f['中文贮存'], f['英文贮存']),
+    look: localizedField(f['中文观感'], f['英文观感']),
+    flavor: localizedField(f['中文风味'], f['英文风味']),
+    apps: parseCatalogApps(f['应用方向']),
+    img: String(f['主图'] || ''),
+    sort: Number(f['排序']) || 0,
+    status: String(f['上架状态'] || '上架'),
+    updatedAt: String(f['更新时间'] || ''),
+  };
+}
+function websiteSeriesOfRow(row) {
+  const f = row.fields || {};
+  return {
+    id: String(f['系列编码'] || ''),
+    recordId: row.record_id,
+    name: localizedField(f['中文名称'], f['英文名称']),
+    eyebrow: String(f['英文标题'] || ''),
+    desc: localizedField(f['中文描述'], f['英文描述']),
+    colors: [String(f['主色'] || '#2E5B32'), String(f['辅色'] || '#17301A')],
+    sort: Number(f['排序']) || 0,
+    status: String(f['上架状态'] || '上架'),
+    updatedAt: String(f['更新时间'] || ''),
+  };
+}
+function websiteProductSeedFields(product, index) {
+  const pairKeys = { name: '名称', label: '标签', temp: '储运', spec: '规格', ing: '配料', store: '贮存', look: '观感', flavor: '风味' };
+  const fields = {
+    产品编码: `WP${String(index + 1).padStart(4, '0')}`,
+    系列编码: product.series,
+    主图: product.img || '',
+    主色: product.colors[0],
+    辅色: product.colors[1],
+    应用方向: JSON.stringify(product.apps || []),
+    排序: product.sort,
+    上架状态: '上架',
+    创建时间: nowISO(),
+    更新时间: nowISO(),
+  };
+  for (const [key, label] of Object.entries(pairKeys)) {
+    fields[`中文${label}`] = String((product[key] && product[key].zh) || '');
+    fields[`英文${label}`] = String((product[key] && product[key].en) || '');
+  }
+  return fields;
+}
+function websiteSeriesSeedFields(series) {
+  return {
+    系列编码: series.id,
+    中文名称: series.name.zh,
+    英文名称: series.name.en,
+    英文标题: series.eyebrow,
+    中文描述: series.desc.zh,
+    英文描述: series.desc.en,
+    主色: series.colors[0],
+    辅色: series.colors[1],
+    排序: series.sort,
+    上架状态: '上架',
+    创建时间: nowISO(),
+    更新时间: nowISO(),
+  };
+}
+function ensureWebsiteTable(key) {
+  if (TABLES[key]) return Promise.resolve(TABLES[key]);
+  if (!websiteTablePromises[key]) {
+    websiteTablePromises[key] = (async () => {
+      const meta = WEBSITE_TABLE_META[key];
+      const saved = TABLES.dict ? await listDict('系统表ID').catch(() => []) : [];
+      const hit = (saved || []).find((value) => String(value).startsWith(`${key}:`));
+      if (hit) {
+        TABLES[key] = String(hit).slice(key.length + 1);
+        return TABLES[key];
+      }
+      const res = await lark.createTable(meta.name, meta.fields.map(([field_name, type]) => ({ field_name, type })));
+      if (!res.table_id) throw new Error('未返回 table_id');
+      TABLES[key] = res.table_id;
+      if (TABLES.dict) await addDict('系统表ID', `${key}:${res.table_id}`, 'system').catch(() => {});
+      const seedFields = key === 'website_products'
+        ? catalogSeed.PRODUCTS.map(websiteProductSeedFields)
+        : catalogSeed.SERIES.map(websiteSeriesSeedFields);
+      await lark.batchCreate(res.table_id, seedFields);
+      return res.table_id;
+    })().catch((error) => {
+      websiteTablePromises[key] = null;
+      throw new Error(`官网内容表初始化失败（${WEBSITE_TABLE_META[key].name}）：${error.message}`);
+    });
+  }
+  return websiteTablePromises[key];
+}
+async function ensureWebsiteTables() {
+  await Promise.all(Object.keys(WEBSITE_TABLE_META).map(ensureWebsiteTable));
+}
+function sortCatalogSeries(list) {
+  return list.slice().sort((a, b) => (a.sort - b.sort) || String(a.name.zh).localeCompare(String(b.name.zh), 'zh'));
+}
+function sortCatalogProducts(list) {
+  return list.slice().sort((a, b) => (a.sort - b.sort) || String(a.name.zh).localeCompare(String(b.name.zh), 'zh'));
+}
+function publicWebsiteCatalog(series, products) {
+  const activeSeries = sortCatalogSeries(series.filter((item) => item.status !== '下架'));
+  const activeIds = new Set(activeSeries.map((item) => item.id));
+  const activeProducts = sortCatalogProducts(products.filter((item) => item.status === '上架' && activeIds.has(item.series)));
+  return {
+    series: activeSeries.map((item, index) => ({ ...item, no: String(index + 1).padStart(2, '0'), recordId: undefined })),
+    products: activeProducts,
+  };
+}
+async function adminListWebsiteCatalog() {
+  await ensureWebsiteTables();
+  const [seriesRows, productRows] = await Promise.all([
+    lark.listRecords(TABLES.website_series),
+    lark.listRecords(TABLES.website_products),
+  ]);
+  return {
+    series: sortCatalogSeries(seriesRows.map(websiteSeriesOfRow)),
+    products: sortCatalogProducts(productRows.map(websiteProductOfRow)),
+  };
+}
+async function listPublicWebsiteCatalog() {
+  const catalog = await adminListWebsiteCatalog();
+  return publicWebsiteCatalog(catalog.series, catalog.products);
+}
+async function adminSaveWebsiteProduct(actor, id, body) {
+  await ensureWebsiteTables();
+  const fields = websiteProductFields(body || {});
+  if (id) {
+    const rec = await lark.getRecord(TABLES.website_products, id);
+    if (!rec) throw new Error('产品不存在');
+    if (fields['系列编码']) {
+      const series = await lark.listRecords(TABLES.website_series);
+      if (!series.some((row) => String(row.fields['系列编码'] || '') === fields['系列编码'])) throw new Error('所属系列不存在');
+    }
+    fields['更新时间'] = nowISO();
+    await lark.updateRecord(TABLES.website_products, id, fields);
+    await audit(actor.username, 'website_product_update', String(rec.fields['中文名称'] || id), Object.keys(fields).join(','));
+    return { ok: true, id };
+  }
+  if (!fields['中文名称']) throw new Error('请填写产品中文名称');
+  if (!fields['系列编码']) throw new Error('请选择所属系列');
+  const [rows, series] = await Promise.all([
+    lark.listRecords(TABLES.website_products),
+    lark.listRecords(TABLES.website_series),
+  ]);
+  if (!series.some((row) => String(row.fields['系列编码'] || '') === fields['系列编码'])) throw new Error('所属系列不存在');
+  const maxCode = rows.reduce((max, row) => {
+    const match = String(row.fields['产品编码'] || '').match(/^WP(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  fields['产品编码'] = `WP${String(maxCode + 1).padStart(4, '0')}`;
+  fields['上架状态'] = fields['上架状态'] || '上架';
+  fields['创建时间'] = nowISO();
+  fields['更新时间'] = nowISO();
+  const rec = await lark.createRecord(TABLES.website_products, fields);
+  await audit(actor.username, 'website_product_create', fields['中文名称'], fields['产品编码']);
+  return { ok: true, id: rec.record_id, code: fields['产品编码'] };
+}
+async function adminDeleteWebsiteProduct(actor, id) {
+  await ensureWebsiteTables();
+  const rec = await lark.getRecord(TABLES.website_products, id);
+  if (!rec) throw new Error('产品不存在');
+  await lark.deleteRecord(TABLES.website_products, id);
+  await audit(actor.username, 'website_product_delete', String(rec.fields['中文名称'] || id), String(rec.fields['产品编码'] || ''));
+  return { ok: true };
+}
+async function adminSaveWebsiteSeries(actor, recordId, body) {
+  await ensureWebsiteTables();
+  const fields = websiteSeriesFields(body || {});
+  if (recordId) {
+    const rec = await lark.getRecord(TABLES.website_series, recordId);
+    if (!rec) throw new Error('系列不存在');
+    delete fields['系列编码'];
+    fields['更新时间'] = nowISO();
+    await lark.updateRecord(TABLES.website_series, recordId, fields);
+    await audit(actor.username, 'website_series_update', String(rec.fields['中文名称'] || recordId), Object.keys(fields).join(','));
+    return { ok: true, id: String(rec.fields['系列编码'] || '') };
+  }
+  if (!fields['系列编码']) throw new Error('请填写系列编码');
+  if (!fields['中文名称']) throw new Error('请填写系列中文名称');
+  const rows = await lark.listRecords(TABLES.website_series);
+  if (rows.some((row) => String(row.fields['系列编码'] || '') === fields['系列编码'])) throw new Error('系列编码已存在');
+  fields['上架状态'] = fields['上架状态'] || '上架';
+  fields['创建时间'] = nowISO();
+  fields['更新时间'] = nowISO();
+  const rec = await lark.createRecord(TABLES.website_series, fields);
+  await audit(actor.username, 'website_series_create', fields['中文名称'], fields['系列编码']);
+  return { ok: true, id: fields['系列编码'], recordId: rec.record_id };
+}
+async function adminDeleteWebsiteSeries(actor, recordId) {
+  await ensureWebsiteTables();
+  const rec = await lark.getRecord(TABLES.website_series, recordId);
+  if (!rec) throw new Error('系列不存在');
+  const code = String(rec.fields['系列编码'] || '');
+  const products = await lark.listRecords(TABLES.website_products);
+  if (products.some((row) => String(row.fields['系列编码'] || '') === code)) throw new Error('该系列仍有产品，请先移动或删除产品');
+  await lark.deleteRecord(TABLES.website_series, recordId);
+  await audit(actor.username, 'website_series_delete', String(rec.fields['中文名称'] || recordId), code);
+  return { ok: true };
+}
+
 module.exports = {
   TABLES,
   PERMISSIONS,
@@ -3753,6 +4072,16 @@ module.exports = {
   completeCustomerOrder,
   cancelCustomerOrder,
   queryCustomerOrder,
+  // 官网产品中心
+  websiteProductFields,
+  websiteSeriesFields,
+  publicWebsiteCatalog,
+  adminListWebsiteCatalog,
+  listPublicWebsiteCatalog,
+  adminSaveWebsiteProduct,
+  adminDeleteWebsiteProduct,
+  adminSaveWebsiteSeries,
+  adminDeleteWebsiteSeries,
   // 氧芙商城
   ensureShopTables,
   listShopProducts,

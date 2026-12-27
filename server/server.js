@@ -343,6 +343,13 @@ route('GET', '/api/public/captcha', h(async (req, res) => {
   send(res, 200, captcha.create());
 }));
 
+route('GET', '/api/public/catalog', h(async (req, res) => {
+  if (!(await publicLimiter.hit(`catalog:${clientIp(req)}`, 60, 60000)).allowed) {
+    return send(res, 429, { error: '请求过于频繁，请稍后再试' });
+  }
+  send(res, 200, await data.listPublicWebsiteCatalog(), { 'Cache-Control': 'public, max-age=30' });
+}));
+
 route('GET', '/api/public/products', h(async (req, res) => {
   if (!(await publicLimiter.hit(`prod:${clientIp(req)}`, 60, 60000)).allowed) {
     return send(res, 429, { error: '请求过于频繁，请稍后再试' });
@@ -531,6 +538,56 @@ route('POST', '/api/shop/orders/:id/cancel', h(async (req, res, id) => {
   const cust = await requireShop(req, res);
   if (!cust) return;
   send(res, 200, await data.cancelShopOrderByCustomer(cust.code, id));
+}));
+
+// ---------- 官网产品中心（后台管理，需 product_edit 权限） ----------
+async function listProductAssets() {
+  const dir = path.join(PUBLIC_DIR, 'assets', 'products');
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && /\.(?:jpe?g|png|webp)$/i.test(entry.name))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+    .map((entry) => ({ url: `/assets/products/${entry.name}`, name: entry.name.replace(/\.[^.]+$/, '') }));
+}
+route('GET', '/api/admin/catalog', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminListWebsiteCatalog());
+}));
+route('GET', '/api/admin/catalog/assets', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await listProductAssets());
+}));
+route('POST', '/api/admin/catalog/products', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminSaveWebsiteProduct(user, '', await readBody(req)));
+}));
+route('PUT', '/api/admin/catalog/products/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminSaveWebsiteProduct(user, id, await readBody(req)));
+}));
+route('DELETE', '/api/admin/catalog/products/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminDeleteWebsiteProduct(user, id));
+}));
+route('POST', '/api/admin/catalog/series', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminSaveWebsiteSeries(user, '', await readBody(req)));
+}));
+route('PUT', '/api/admin/catalog/series/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminSaveWebsiteSeries(user, id, await readBody(req)));
+}));
+route('DELETE', '/api/admin/catalog/series/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  send(res, 200, await data.adminDeleteWebsiteSeries(user, id));
 }));
 
 // ---------- 氧芙商城（后台管理，需 shop 权限） ----------

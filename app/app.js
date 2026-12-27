@@ -28,6 +28,7 @@ const PERMISSIONS = [
   { key: 'stats', label: '汇总统计查看' },
   { key: 'sales', label: '销售管理' },
   { key: 'production', label: '生产使用明细' },
+  { key: 'product_edit', label: '官网产品中心（系列/产品）' },
 ];
 
 // 每包装折合 kg：带重量单位的规格先换算成 kg 再取数（950g/瓶 → 0.95、500克/袋 → 0.5、1.02kg/包 → 1.02、2吨/车 → 2000）
@@ -356,6 +357,15 @@ const NAV = [
   },
   { key: 'register', label: '代注册新操作员', perm: 'register' },
   { key: 'registrations', label: '注册审批', perm: 'approve' },
+  {
+    group: '官网内容管理',
+    collapsed: false,
+    perm: 'product_edit',
+    items: [
+      { key: 'catalog_products', label: '产品中心' },
+      { key: 'catalog_series', label: '系列管理' },
+    ],
+  },
   {
     group: '氧芙商城',
     collapsed: false,
@@ -784,6 +794,8 @@ function renderContent() {
     case 'production_feed': return renderProductionFeed(c);
     case 'production_records': return renderProductionRecords(c);
     case 'production_out': return renderProductionOut(c);
+    case 'catalog_products': return renderCatalogProducts(c);
+    case 'catalog_series': return renderCatalogSeries(c);
     case 'shop_products': return renderShopProducts(c);
     case 'shop_orders': return renderShopOrders(c);
     case 'shop_customers': return renderShopCustomers(c);
@@ -3974,6 +3986,266 @@ document.getElementById('pwd-form').addEventListener('submit', async (e) => {
     modal.classList.add('hidden');
   } catch (ex) { err.textContent = ex.message; }
 });
+
+// ---------- 官网产品中心（产品 / 系列） ----------
+function catalogName(series, id) {
+  const hit = (series || []).find((item) => item.id === id);
+  return hit ? (hit.name.zh || hit.name.en || hit.id) : (id || '未分类');
+}
+function catalogStatus(status) {
+  return status === '下架' ? '<span class="badge-warn">已下架</span>' : '<span class="badge-ok">已上架</span>';
+}
+function catalogAppsText(apps) {
+  return (apps || []).map((item) => `${item.zh || ''}|${item.en || ''}`).join('\n');
+}
+function catalogAppsFromText(text) {
+  return String(text || '').split(/\n+/).map((line) => {
+    const parts = line.split('|');
+    return { zh: String(parts[0] || '').trim(), en: String(parts.slice(1).join('|') || '').trim() };
+  }).filter((item) => item.zh || item.en);
+}
+
+async function renderCatalogProducts(c) {
+  c.innerHTML = `<h2>产品中心</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>官网产品目录</b><span class="muted">维护首页产品资料；上架后自动公开，下架后官网不再显示</span></div>
+        <div class="grid-tools">
+          <button class="btn btn-primary" id="catalog-prod-new">＋ 新建产品</button>
+          <a class="btn btn-ghost" href="/#products" target="_blank" rel="noopener">查看官网</a>
+        </div>
+      </div>
+      <div class="catalog-help">带 * 为必填。英文留空时，英文页面显示中文；产品图片统一按 3:4 竖图裁切展示。</div>
+      <div class="audit-filter catalog-filters">
+        <label class="audit-date-label">系列<select id="catalog-filter-series"></select></label>
+        <label class="audit-date-label">状态<select id="catalog-filter-status"><option>全部</option><option>上架</option><option>下架</option></select></label>
+        <input class="search-input" id="catalog-filter-search" type="search" placeholder="搜索产品名称、规格或应用" />
+        <span class="muted" id="catalog-filter-count"></span>
+      </div>
+      <div id="catalog-prod-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="catalog-prod-form-card"><div id="catalog-prod-form-host"></div></div>`;
+  let catalog;
+  try { catalog = await api('/api/admin/catalog'); } catch (e) {
+    document.getElementById('catalog-prod-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  const series = catalog.series || [];
+  const products = catalog.products || [];
+  const seriesFilter = document.getElementById('catalog-filter-series');
+  const statusFilter = document.getElementById('catalog-filter-status');
+  const searchFilter = document.getElementById('catalog-filter-search');
+  seriesFilter.innerHTML = `<option value="全部">全部系列</option>${series.map((s) => `<option value="${esc(s.id)}">${esc(s.name.zh || s.name.en || s.id)}</option>`).join('')}`;
+  seriesFilter.value = state.catalogSeriesFilter || '全部';
+  statusFilter.value = state.catalogStatusFilter || '全部';
+  searchFilter.value = state.catalogSearch || '';
+
+  function renderList() {
+    const keyword = searchFilter.value.trim().toLowerCase();
+    const rows = products.filter((p) => {
+      if (seriesFilter.value !== '全部' && p.series !== seriesFilter.value) return false;
+      if (statusFilter.value !== '全部' && (p.status || '上架') !== statusFilter.value) return false;
+      if (!keyword) return true;
+      const text = [p.name.zh, p.name.en, p.spec.zh, p.spec.en, ...(p.apps || []).flatMap((a) => [a.zh, a.en])].join(' ').toLowerCase();
+      return text.includes(keyword);
+    });
+    document.getElementById('catalog-filter-count').textContent = `${rows.length} / ${products.length} 款`;
+    const host = document.getElementById('catalog-prod-host');
+    if (!rows.length) {
+      host.innerHTML = '<div class="empty">没有符合条件的产品</div>';
+      return;
+    }
+    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>产品</th><th>所属系列</th><th>规格</th><th>应用方向</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map((p) => `<tr>
+      <td><div class="catalog-product-cell">
+        ${p.img ? `<img class="catalog-thumb" src="${esc(p.img)}" alt="" />` : '<span class="catalog-thumb catalog-thumb-empty">暂无图</span>'}
+        <div><b>${esc(p.name.zh || p.name.en)}</b><div class="muted">${esc(p.name.en || p.name.zh)}</div><div class="muted">${esc(p.code)}</div></div>
+      </div></td>
+      <td>${esc(catalogName(series, p.series))}</td>
+      <td class="catalog-spec-cell">${esc(p.spec.zh || p.spec.en || '—')}</td>
+      <td>${esc((p.apps || []).map((a) => a.zh || a.en).filter(Boolean).join(' · ') || '—')}</td>
+      <td>${esc(p.sort)}</td><td>${catalogStatus(p.status)}</td>
+      <td class="actions"><button class="mini" data-edit="${esc(p.id)}">编辑</button><button class="mini" data-toggle="${esc(p.id)}" data-status="${p.status === '下架' ? '上架' : '下架'}">${p.status === '下架' ? '上架' : '下架'}</button><button class="mini danger" data-del="${esc(p.id)}">删除</button></td>
+    </tr>`).join('')}</tbody></table></div>`;
+    host.querySelectorAll('[data-edit]').forEach((button) => {
+      button.onclick = () => openCatalogProductForm(c, products.find((p) => p.id === button.dataset.edit), catalog);
+    });
+    host.querySelectorAll('[data-toggle]').forEach((button) => {
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          await api(`/api/admin/catalog/products/${button.dataset.toggle}`, { method: 'PUT', body: { 上架状态: button.dataset.status } });
+          toast(button.dataset.status === '上架' ? '产品已上架，官网将自动更新' : '产品已下架');
+          renderCatalogProducts(c);
+        } catch (e) { toast(e.message, true); button.disabled = false; }
+      };
+    });
+    host.querySelectorAll('[data-del]').forEach((button) => {
+      button.onclick = async () => {
+        const product = products.find((p) => p.id === button.dataset.del);
+        if (!confirm(`确认删除「${product ? product.name.zh : '该产品'}」？如只是暂不展示，建议使用下架。`)) return;
+        try { await api(`/api/admin/catalog/products/${button.dataset.del}`, { method: 'DELETE' }); toast('产品已删除'); renderCatalogProducts(c); }
+        catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+  seriesFilter.onchange = () => { state.catalogSeriesFilter = seriesFilter.value; renderList(); };
+  statusFilter.onchange = () => { state.catalogStatusFilter = statusFilter.value; renderList(); };
+  searchFilter.oninput = () => { state.catalogSearch = searchFilter.value; renderList(); };
+  document.getElementById('catalog-prod-new').onclick = () => openCatalogProductForm(c, null, catalog);
+  renderList();
+}
+
+async function openCatalogProductForm(c, product, catalog) {
+  let assets = state.catalogAssets;
+  if (!assets) {
+    try { assets = await api('/api/admin/catalog/assets'); state.catalogAssets = assets; }
+    catch (e) { assets = []; toast(`素材库读取失败，可手动填写图片地址：${e.message}`, true); }
+  }
+  const series = catalog.series || [];
+  if (!series.length) { toast('请先创建一个产品系列', true); return; }
+  const p = product || {
+    series: state.catalogSeriesFilter && state.catalogSeriesFilter !== '全部' ? state.catalogSeriesFilter : series[0].id,
+    name: {}, label: {}, temp: {}, spec: {}, ing: {}, store: {}, look: {}, flavor: {}, apps: [],
+    colors: ['#4C1050', '#2A0726'], sort: (catalog.products || []).length * 10 + 10, status: '上架', img: '',
+  };
+  const card = document.getElementById('catalog-prod-form-card');
+  const host = document.getElementById('catalog-prod-form-host');
+  const text = (label, key, value, required) => `<label>${label}${required ? ' *' : ''}<input name="${key}" value="${esc(value || '')}" ${required ? 'required' : ''} /></label>`;
+  const area = (label, key, value, rows = 2) => `<label>${label}<textarea name="${key}" rows="${rows}">${esc(value || '')}</textarea></label>`;
+  card.classList.remove('hidden');
+  host.innerHTML = `<div class="catalog-form-title">${product ? `编辑产品 · ${esc(product.code)}` : '新建产品'}</div>
+    <form class="form-grid catalog-form" id="catalog-prod-form">
+      <label>所属系列 *<select name="系列编码" required>${series.map((s) => `<option value="${esc(s.id)}" ${s.id === p.series ? 'selected' : ''}>${esc(s.name.zh || s.name.en || s.id)}${s.status === '下架' ? '（已下架）' : ''}</option>`).join('')}</select></label>
+      ${text('产品中文名称', '中文名称', p.name.zh, true)}
+      ${text('产品英文名称', '英文名称', p.name.en)}
+      ${text('中文分类标签', '中文标签', p.label.zh)}
+      ${text('英文分类标签', '英文标签', p.label.en)}
+      ${text('中文储运标签', '中文储运', p.temp.zh)}
+      ${text('英文储运标签', '英文储运', p.temp.en)}
+      <label>排序（越小越靠前）<input name="排序" type="number" value="${esc(p.sort)}" /></label>
+      <label>上架状态<select name="上架状态"><option ${p.status !== '下架' ? 'selected' : ''}>上架</option><option ${p.status === '下架' ? 'selected' : ''}>下架</option></select></label>
+      <label>主色<input name="主色" type="color" value="${esc(p.colors[0] || '#4C1050')}" /></label>
+      <label>辅色<input name="辅色" type="color" value="${esc(p.colors[1] || '#2A0726')}" /></label>
+      <div class="sales-col-span catalog-image-editor">
+        <div class="catalog-image-preview-wrap"><img id="catalog-image-preview" class="catalog-image-preview ${p.img ? '' : 'hidden'}" src="${esc(p.img || '')}" alt="产品竖图预览" /><span id="catalog-image-empty" class="catalog-image-preview catalog-image-empty ${p.img ? 'hidden' : ''}">3:4<br/>竖图预览</span></div>
+        <div class="catalog-image-controls"><label>产品主图地址<input name="主图" id="catalog-image-input" value="${esc(p.img || '')}" placeholder="从下方素材库选择，或填写 https:// 图片地址" /></label><button type="button" class="btn btn-ghost" id="catalog-assets-toggle">从素材库选择（${assets.length} 张）</button><p class="muted">建议使用清晰竖图；横图会自动居中裁切，不会拉伸变形。当前不开放直接上传。</p></div>
+      </div>
+      <div class="sales-col-span catalog-assets hidden" id="catalog-assets">${assets.length ? assets.map((asset) => `<button type="button" class="catalog-asset" data-image="${esc(asset.url)}" title="${esc(asset.name)}"><img src="${esc(asset.url)}" alt="${esc(asset.name)}" loading="lazy" /><span>${esc(asset.name)}</span></button>`).join('') : '<span class="muted">素材库暂无图片</span>'}</div>
+      ${area('中文规格', '中文规格', p.spec.zh)}
+      ${area('英文规格', '英文规格', p.spec.en)}
+      ${area('中文配料', '中文配料', p.ing.zh)}
+      ${area('英文配料', '英文配料', p.ing.en)}
+      ${area('中文贮存', '中文贮存', p.store.zh)}
+      ${area('英文贮存', '英文贮存', p.store.en)}
+      ${area('中文观感', '中文观感', p.look.zh)}
+      ${area('英文观感', '英文观感', p.look.en)}
+      ${area('中文风味', '中文风味', p.flavor.zh)}
+      ${area('英文风味', '英文风味', p.flavor.en)}
+      <label class="sales-col-span">应用方向（每行一条，格式：中文 | English）<textarea name="应用方向" rows="4" placeholder="现制饮品 | Beverages&#10;巴西莓碗 | Açaí bowls">${esc(catalogAppsText(p.apps))}</textarea></label>
+    </form>
+    <div class="form-actions"><button class="btn btn-primary" id="catalog-prod-save">保存产品</button><button class="btn btn-ghost" id="catalog-prod-cancel">取消</button></div><div id="catalog-prod-err" class="err"></div>`;
+  const form = document.getElementById('catalog-prod-form');
+  const imageInput = document.getElementById('catalog-image-input');
+  const preview = document.getElementById('catalog-image-preview');
+  const empty = document.getElementById('catalog-image-empty');
+  function updatePreview() {
+    const value = imageInput.value.trim();
+    preview.classList.toggle('hidden', !value);
+    empty.classList.toggle('hidden', !!value);
+    if (value) preview.src = value;
+  }
+  imageInput.onchange = updatePreview;
+  document.getElementById('catalog-assets-toggle').onclick = () => document.getElementById('catalog-assets').classList.toggle('hidden');
+  host.querySelectorAll('[data-image]').forEach((button) => {
+    button.onclick = () => {
+      imageInput.value = button.dataset.image;
+      updatePreview();
+      host.querySelectorAll('[data-image]').forEach((item) => item.classList.toggle('selected', item === button));
+    };
+  });
+  document.getElementById('catalog-prod-cancel').onclick = () => card.classList.add('hidden');
+  document.getElementById('catalog-prod-save').onclick = async () => {
+    const body = Object.fromEntries(new FormData(form).entries());
+    body['排序'] = Number(body['排序']) || 0;
+    body['应用方向'] = catalogAppsFromText(body['应用方向']);
+    const err = document.getElementById('catalog-prod-err');
+    if (!body['中文名称'].trim()) { err.textContent = '请填写产品中文名称'; return; }
+    const button = document.getElementById('catalog-prod-save');
+    button.disabled = true; err.textContent = '';
+    try {
+      await api(product ? `/api/admin/catalog/products/${product.id}` : '/api/admin/catalog/products', { method: product ? 'PUT' : 'POST', body });
+      toast('产品已保存，官网目录已更新');
+      card.classList.add('hidden');
+      renderCatalogProducts(c);
+    } catch (e) { err.textContent = e.message; button.disabled = false; }
+  };
+  if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function renderCatalogSeries(c) {
+  c.innerHTML = `<h2>系列管理</h2><div class="card">
+    <div class="grid-head"><div><b>官网产品系列</b><span class="muted">调整系列名称、说明、显示顺序与上下架；下架系列会同时隐藏其中产品</span></div><div class="grid-tools"><button class="btn btn-primary" id="catalog-series-new">＋ 新建系列</button><button class="btn btn-ghost" id="catalog-series-products">管理产品</button></div></div>
+    <div class="catalog-help">系列编码用于关联产品，创建后不可修改。排序数字越小，官网位置越靠前。</div>
+    <div id="catalog-series-host" class="muted">加载中…</div></div>
+    <div class="card hidden" id="catalog-series-form-card"><div id="catalog-series-form-host"></div></div>`;
+  let catalog;
+  try { catalog = await api('/api/admin/catalog'); } catch (e) { document.getElementById('catalog-series-host').innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  const rows = catalog.series || [];
+  const products = catalog.products || [];
+  const host = document.getElementById('catalog-series-host');
+  host.innerHTML = rows.length ? `<div class="table-scroll"><table><thead><tr><th>系列</th><th>编码</th><th>说明</th><th>产品数</th><th>排序</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map((s) => `<tr>
+    <td><div class="catalog-series-cell"><span class="catalog-series-color" style="background:${esc(s.colors[0])}"></span><div><b>${esc(s.name.zh)}</b><div class="muted">${esc(s.name.en)}</div></div></div></td>
+    <td>${esc(s.id)}</td><td class="catalog-series-desc">${esc(s.desc.zh || '—')}</td><td>${products.filter((p) => p.series === s.id).length}</td><td>${esc(s.sort)}</td><td>${catalogStatus(s.status)}</td>
+    <td class="actions"><button class="mini" data-edit="${esc(s.recordId)}">编辑</button><button class="mini" data-toggle="${esc(s.recordId)}" data-status="${s.status === '下架' ? '上架' : '下架'}">${s.status === '下架' ? '上架' : '下架'}</button><button class="mini danger" data-del="${esc(s.recordId)}">删除</button></td>
+  </tr>`).join('')}</tbody></table></div>` : '<div class="empty">还没有系列，请先新建</div>';
+  document.getElementById('catalog-series-new').onclick = () => openCatalogSeriesForm(c, null, rows);
+  document.getElementById('catalog-series-products').onclick = () => { state.view = 'catalog_products'; renderApp(); };
+  host.querySelectorAll('[data-edit]').forEach((button) => { button.onclick = () => openCatalogSeriesForm(c, rows.find((s) => s.recordId === button.dataset.edit), rows); });
+  host.querySelectorAll('[data-toggle]').forEach((button) => {
+    button.onclick = async () => {
+      try { await api(`/api/admin/catalog/series/${button.dataset.toggle}`, { method: 'PUT', body: { 上架状态: button.dataset.status } }); toast('系列状态已更新'); renderCatalogSeries(c); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+  host.querySelectorAll('[data-del]').forEach((button) => {
+    button.onclick = async () => {
+      if (!confirm('确认删除该空系列？有关联产品时无法删除。')) return;
+      try { await api(`/api/admin/catalog/series/${button.dataset.del}`, { method: 'DELETE' }); toast('系列已删除'); renderCatalogSeries(c); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+function openCatalogSeriesForm(c, series, allSeries) {
+  const s = series || { id: '', name: {}, desc: {}, eyebrow: '', colors: ['#2E5B32', '#17301A'], sort: (allSeries.length + 1) * 10, status: '上架' };
+  const card = document.getElementById('catalog-series-form-card');
+  const host = document.getElementById('catalog-series-form-host');
+  card.classList.remove('hidden');
+  host.innerHTML = `<div class="catalog-form-title">${series ? `编辑系列 · ${esc(series.id)}` : '新建系列'}</div>
+    <form class="form-grid" id="catalog-series-form">
+      <label>系列编码 *<input name="系列编码" value="${esc(s.id)}" ${series ? 'readonly' : ''} placeholder="如 raw、powder" required /></label>
+      <label>排序<input name="排序" type="number" value="${esc(s.sort)}" /></label>
+      <label>中文名称 *<input name="中文名称" value="${esc(s.name.zh || '')}" required /></label>
+      <label>英文名称<input name="英文名称" value="${esc(s.name.en || '')}" /></label>
+      <label>英文眉题<input name="英文标题" value="${esc(s.eyebrow || '')}" placeholder="INDUSTRIAL INGREDIENTS" /></label>
+      <label>上架状态<select name="上架状态"><option ${s.status !== '下架' ? 'selected' : ''}>上架</option><option ${s.status === '下架' ? 'selected' : ''}>下架</option></select></label>
+      <label>主色<input name="主色" type="color" value="${esc(s.colors[0])}" /></label><label>辅色<input name="辅色" type="color" value="${esc(s.colors[1])}" /></label>
+      <label class="sales-col-span">中文说明<textarea name="中文描述" rows="3">${esc(s.desc.zh || '')}</textarea></label>
+      <label class="sales-col-span">英文说明<textarea name="英文描述" rows="3">${esc(s.desc.en || '')}</textarea></label>
+    </form><div class="form-actions"><button class="btn btn-primary" id="catalog-series-save">保存系列</button><button class="btn btn-ghost" id="catalog-series-cancel">取消</button></div><div class="err" id="catalog-series-err"></div>`;
+  document.getElementById('catalog-series-cancel').onclick = () => card.classList.add('hidden');
+  document.getElementById('catalog-series-save').onclick = async () => {
+    const body = Object.fromEntries(new FormData(document.getElementById('catalog-series-form')).entries());
+    body['排序'] = Number(body['排序']) || 0;
+    const button = document.getElementById('catalog-series-save');
+    button.disabled = true;
+    try {
+      await api(series ? `/api/admin/catalog/series/${series.recordId}` : '/api/admin/catalog/series', { method: series ? 'PUT' : 'POST', body });
+      toast('系列已保存'); card.classList.add('hidden'); renderCatalogSeries(c);
+    } catch (e) { document.getElementById('catalog-series-err').textContent = e.message; button.disabled = false; }
+  };
+  if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 // ---------- 氧芙商城（商品 / 订单 / 客户） ----------
 function shopMoney(n) { return '¥' + (Number(n) || 0).toFixed(2); }
