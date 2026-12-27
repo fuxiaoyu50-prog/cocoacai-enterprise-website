@@ -19,4 +19,15 @@ cp -r app/. dist/public/app/ 2>/dev/null || true
 mkdir -p dist/public/shop
 cp -r shop/. dist/public/shop/ 2>/dev/null || true
 
+for required in dist/server.js dist/run.sh dist/public/index.html; do
+  if [ ! -f "$required" ]; then
+    echo "missing required runtime file: $required" >&2
+    exit 1
+  fi
+done
+if [ ! -x dist/run.sh ]; then
+  echo "dist/run.sh is not executable" >&2
+  exit 1
+fi
+
 echo "build done"
