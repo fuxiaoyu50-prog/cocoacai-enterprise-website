@@ -29,6 +29,7 @@ const PERMISSIONS = [
   { key: 'sales', label: '销售管理' },
   { key: 'production', label: '生产使用明细' },
   { key: 'product_edit', label: '官网产品中心（系列/产品）' },
+  { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
 ];
 
 // 每包装折合 kg：带重量单位的规格先换算成 kg 再取数（950g/瓶 → 0.95、500克/袋 → 0.5、1.02kg/包 → 1.02、2吨/车 → 2000）
@@ -1147,6 +1148,82 @@ async function renderTableModule(c, cfg) {
   if (searchEl) searchEl.addEventListener('input', () => { st.search = searchEl.value; renderListLocal(); });
   renderListLocal();
 }
+// ---------- 库存状态（在售 / 下架 / 封存） ----------
+const STOCK_STATUS_OPTIONS = ['在售', '下架', '封存'];
+let stockStatusCache = null;
+async function loadStockStatusMap() {
+  if (stockStatusCache) return stockStatusCache;
+  let rows = [];
+  try { rows = await api('/api/stock-status'); } catch (e) { rows = []; }
+  const map = {};
+  (rows || []).forEach((r) => { if (r.name) map[r.name] = r; });
+  stockStatusCache = map;
+  return map;
+}
+function stockStatusInfo(map, name) {
+  return (map && map[String(name || '').trim()]) || { status: '在售', note: '' };
+}
+function stockStatusCell(name, map) {
+  const info = stockStatusInfo(map, name);
+  const cls = info.status === '封存' ? 'sealed' : info.status === '下架' ? 'off' : 'on';
+  return `<td class="stock-status-cell"><select class="stock-status-pick ${cls}" data-status-name="${esc(name)}">${STOCK_STATUS_OPTIONS.map((s) => `<option value="${s}" ${s === info.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td>`;
+}
+function stockNoteCell(name, map) {
+  const info = stockStatusInfo(map, name);
+  return `<td class="stock-note-cell"><input class="stock-note-input" data-note-name="${esc(name)}" value="${esc(info.note || '')}" placeholder="状态备注（如封存原因）" /></td>`;
+}
+// 封存产品单独置顶展示：红色强调 + 备注 + 批次与合计重量
+function sealBannerHtml(items, map, unit) {
+  const groups = new Map();
+  for (const x of items) {
+    const name = String(x.fields['产品名称'] || '').trim();
+    if (!name) continue;
+    const info = stockStatusInfo(map, name);
+    if (info.status !== '封存') continue;
+    if (!groups.has(name)) groups.set(name, { name, note: info.note || '', batches: 0, kg: 0 });
+    const g = groups.get(name);
+    g.batches += 1;
+    g.kg += specQty(x.fields['产品规格'], x.qty);
+  }
+  if (!groups.size) return '';
+  return `<div class="seal-banner">
+    <div class="seal-title">封存产品（${groups.size}）· 已单独标记，出库前请确认</div>
+    <ul>${Array.from(groups.values()).map((g) => `<li><b>${esc(g.name)}</b><span class="seal-note">${esc(g.note || '未填写备注')}</span><span class="seal-meta">${g.batches} 个批次 · 合计 ${fmtNum(g.kg)}kg</span></li>`).join('')}</ul>
+  </div>`;
+}
+function bindStockStatus(box, reload) {
+  const noteOf = (name) => {
+    let value = '';
+    box.querySelectorAll('[data-note-name]').forEach((i) => { if (i.dataset.noteName === name) value = i.value; });
+    return value;
+  };
+  const statusOf = (name) => {
+    let value = '在售';
+    box.querySelectorAll('[data-status-name]').forEach((s) => { if (s.dataset.statusName === name) value = s.value; });
+    return value;
+  };
+  const save = async (name, status, note) => {
+    try {
+      await api('/api/stock-status', { method: 'PUT', body: { 产品名称: name, 状态: status, 备注: note } });
+      stockStatusCache = null;
+      toast('状态已保存');
+      reload();
+    } catch (e) { toast(e.message, true); }
+  };
+  box.querySelectorAll('[data-status-name]').forEach((sel) => {
+    sel.onchange = () => save(sel.dataset.statusName, sel.value, noteOf(sel.dataset.statusName));
+  });
+  box.querySelectorAll('[data-note-name]').forEach((input) => {
+    input.onchange = () => save(input.dataset.noteName, statusOf(input.dataset.noteName), input.value);
+  });
+}
+
+function renderCurrentStock(c) {
+  if (state.view === 'bonded_stock') return renderBondedStock(c);
+  if (state.view === 'supp_stock') return renderSuppStock(c);
+  return renderShanghaiStock(c);
+}
+
 // 上海仓库库存明细：只读统计表，入库 − 出库 实时计算（统一批次/包装换算规则），不可手动改动
 async function renderShanghaiStock(c) {
   c.innerHTML = `<h2>仓库库存明细（上海仓）</h2>
@@ -1157,9 +1234,10 @@ async function renderShanghaiStock(c) {
   try { rows = await api('/api/shanghai-stock'); } catch (e) { toast(e.message, true); }
   // 统一走服务端库存计算（同批次包装换算、出库扣减后数量 ≤ 0 的货物不展示）
   const items = (rows || []).filter((x) => Number(x.qty) > 0);
+  const stMap = await loadStockStatusMap();
   if (!items.length) { box.innerHTML = '<div class="empty">上海仓暂无库存</div>'; return; }
   const ordered = sortModuleRows(items, { timeField: '入库时间' });
-  let html = '<div class="table-scroll"><table><thead><tr><th>货柜号</th><th>供应商</th><th>产品名称</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
+  let html = '<div class="table-scroll"><table><thead><tr><th>货柜号</th><th>供应商</th><th>产品名称</th><th>状态</th><th>状态备注</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
   ordered.forEach((x, i) => {
     const f = x.fields;
     const cur = String(f['货柜号'] || '');
@@ -1170,10 +1248,11 @@ async function renderShanghaiStock(c) {
       while (i + n < ordered.length && String(ordered[i + n].fields['货柜号'] || '') === cur) n++;
       head = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(cur)}</td>`;
     }
-    html += `<tr>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td><td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
-  box.innerHTML = html;
+  box.innerHTML = sealBannerHtml(items, stMap) + html;
+  bindStockStatus(box, () => renderCurrentStock(c));
 }
 // 保税仓库库存明细：只读统计表，入库 − 出库 实时计算，不可手动改动
 async function renderBondedStock(c) {
@@ -1184,9 +1263,10 @@ async function renderBondedStock(c) {
   let rows = [];
   try { rows = await api('/api/bonded-stock'); } catch (e) { toast(e.message, true); }
   const items = (rows || []).filter((x) => Number(x.qty) > 0);
+  const stMap = await loadStockStatusMap();
   if (!items.length) { box.innerHTML = '<div class="empty">保税仓暂无库存</div>'; return; }
   const ordered = sortModuleRows(items, { timeField: '创建时间' });
-  let html = '<div class="table-scroll"><table><thead><tr><th>货柜号</th><th>供应商</th><th>产品名称</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
+  let html = '<div class="table-scroll"><table><thead><tr><th>货柜号</th><th>供应商</th><th>产品名称</th><th>状态</th><th>状态备注</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
   ordered.forEach((x, i) => {
     const f = x.fields;
     const cur = String(f['货柜号'] || '');
@@ -1197,10 +1277,11 @@ async function renderBondedStock(c) {
       while (i + n < ordered.length && String(ordered[i + n].fields['货柜号'] || '') === cur) n++;
       head = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(cur)}</td>`;
     }
-    html += `<tr>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td><td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
-  box.innerHTML = html;
+  box.innerHTML = sealBannerHtml(items, stMap) + html;
+  bindStockStatus(box, () => renderCurrentStock(c));
 }
 // 补充仓储库存明细（工厂仓）：只读统计表，按仓库汇总入库 − 出库
 async function renderSuppStock(c) {
@@ -1211,9 +1292,10 @@ async function renderSuppStock(c) {
   let rows = [];
   try { rows = await api('/api/supp-stock'); } catch (e) { toast(e.message, true); }
   const items = (rows || []).filter((x) => Number(x.qty) > 0);
+  const stMap = await loadStockStatusMap();
   if (!items.length) { box.innerHTML = '<div class="empty">补充仓暂无库存</div>'; return; }
   const ordered = items.slice().sort((a, b) => String(a.fields['仓库'] || '').localeCompare(String(b.fields['仓库'] || ''), 'zh') || String(a.fields['货柜号'] || '').localeCompare(String(b.fields['货柜号'] || ''), 'zh') || (a.ts - b.ts));
-  let html = '<div class="table-scroll"><table><thead><tr><th>仓储位置</th><th>货柜号</th><th>原料原产地</th><th>供应商</th><th>产品名称</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
+  let html = '<div class="table-scroll"><table><thead><tr><th>仓储位置</th><th>货柜号</th><th>原料原产地</th><th>供应商</th><th>产品名称</th><th>状态</th><th>状态备注</th><th>批次号</th><th>产品规格</th><th>单位</th><th>库存数量</th><th>单位</th><th>小计(kg)</th><th>备注</th></tr></thead><tbody>';
   ordered.forEach((x, i) => {
     const f = x.fields;
     const curLoc = String(f['仓库'] || '');
@@ -1231,10 +1313,11 @@ async function renderSuppStock(c) {
       }
       lead = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(curLoc)}</td><td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(curBox)}</td>`;
     }
-    html += `<tr>${lead}<td>${esc(f['原料原产地'] || '')}</td><td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td><td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${lead}<td>${esc(f['原料原产地'] || '')}</td><td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
-  box.innerHTML = html;
+  box.innerHTML = sealBannerHtml(items, stMap) + html;
+  bindStockStatus(box, () => renderCurrentStock(c));
 }
 // 产品名称联想词：把各表格已用过的产品名称累积到本地缓存，供录入时自动匹配
 function collectProductNames(rows) {
@@ -3189,7 +3272,7 @@ async function renderProductionOut(c) {
   const rowSrc = (x) => x._src || String((x.fields || {})['仓库'] || '');
   all.sort((x, y) => String(y.fields['出库日期'] || '').localeCompare(String(x.fields['出库日期'] || '')));
   if (!all.length) { box.innerHTML = '<div class="empty">暂无生产用途的出库记录</div>'; return; }
-  let html = '<div class="table-scroll"><table><thead><tr><th>出库日期</th><th>来源仓库</th><th>产品名称</th><th>批次号</th><th>产品规格</th><th>数量</th><th>收货方</th><th>备注</th></tr></thead><tbody>';
+  let html = '<div class="table-scroll"><table><thead><tr><th>出库日期</th><th>来源仓库</th><th>产品名称</th><th>状态</th><th>状态备注</th><th>批次号</th><th>产品规格</th><th>数量</th><th>收货方</th><th>备注</th></tr></thead><tbody>';
   const page = takeRows('production_out', all);
   for (const x of page.list) {
     const f = x.fields || {};

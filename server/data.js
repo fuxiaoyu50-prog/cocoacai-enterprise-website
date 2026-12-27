@@ -25,6 +25,7 @@ const TABLES = {
   production: process.env.TABLE_PRODUCTION || '',
   website_products: process.env.TABLE_WEBSITE_PRODUCTS || '',
   website_series: process.env.TABLE_WEBSITE_SERIES || '',
+  stock_status: process.env.TABLE_STOCK_STATUS || '',
   // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
   shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
   shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
@@ -49,11 +50,12 @@ const PERMISSIONS = [
   { key: 'sales', label: '销售管理' },
   { key: 'production', label: '生产使用明细' },
   { key: 'product_edit', label: '官网产品中心（系列/产品）' },
+  { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
   { key: 'shop', label: '氧芙商城（商品/订单/客户）' },
 ];
 const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
 const DEFAULT_PERMS_BY_ROLE = {
-  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'shop'],
+  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop'],
   bonded: ['bonded_edit', 'ship_apply', 'stats'],
 };
 const SUPER_USERNAME = '傅小渝';
@@ -4084,6 +4086,75 @@ async function adminDeleteWebsiteSeries(actor, recordId) {
   return { ok: true };
 }
 
+// ---------- 库存状态（在售 / 下架 / 封存） ----------
+// 库存明细由出入库实时计算，没有独立行；状态按「产品名称」维度单独存表，供各仓库存明细展示与标记。
+const STOCK_STATUS_VALUES = ['在售', '下架', '封存'];
+const STOCK_STATUS_FIELDS = [['产品名称', 1], ['状态', 1], ['备注', 1], ['更新时间', 1]];
+let stockStatusTablePromise = null;
+function ensureStockStatusTable() {
+  if (TABLES.stock_status) return Promise.resolve(TABLES.stock_status);
+  if (!stockStatusTablePromise) {
+    stockStatusTablePromise = (async () => {
+      const saved = TABLES.dict ? await listDict('系统表ID').catch(() => []) : [];
+      const hit = (saved || []).find((v) => String(v).startsWith('stock_status:'));
+      if (hit) {
+        TABLES.stock_status = String(hit).slice('stock_status:'.length);
+        return TABLES.stock_status;
+      }
+      const res = await lark.createTable('库存状态', STOCK_STATUS_FIELDS.map(([field_name, type]) => ({ field_name, type })));
+      if (!res.table_id) throw new Error('未返回 table_id');
+      TABLES.stock_status = res.table_id;
+      if (TABLES.dict) await addDict('系统表ID', `stock_status:${res.table_id}`, 'system').catch(() => {});
+      return TABLES.stock_status;
+    })().catch((e) => {
+      stockStatusTablePromise = null;
+      throw new Error(`库存状态表初始化失败：${e.message}`);
+    });
+  }
+  return stockStatusTablePromise;
+}
+function normalizeStockStatus(value) {
+  const status = String(value || '').trim() || '在售';
+  if (!STOCK_STATUS_VALUES.includes(status)) throw new Error('状态只能选择：在售 / 下架 / 封存');
+  return status;
+}
+async function listStockStatus() {
+  await ensureStockStatusTable();
+  const rows = await lark.listRecords(TABLES.stock_status);
+  return rows.map((r) => ({
+    id: r.record_id,
+    name: String(r.fields['产品名称'] || '').trim(),
+    status: normalizeStockStatus(r.fields['状态']),
+    note: String(r.fields['备注'] || ''),
+    updatedAt: String(r.fields['更新时间'] || ''),
+  })).filter((x) => x.name);
+}
+async function saveStockStatus(actor, name, status, note) {
+  const product = String(name || '').trim();
+  if (!product) throw new Error('请指定产品名称');
+  const value = normalizeStockStatus(status);
+  const remark = String(note === undefined || note === null ? '' : note).slice(0, 500);
+  await ensureStockStatusTable();
+  const rows = await lark.listRecords(TABLES.stock_status);
+  const hit = rows.find((r) => String(r.fields['产品名称'] || '').trim() === product);
+  if (hit) {
+    await lark.updateRecord(TABLES.stock_status, hit.record_id, {
+      状态: value,
+      备注: remark,
+      更新时间: nowISO(),
+    });
+  } else {
+    await lark.createRecord(TABLES.stock_status, {
+      产品名称: product,
+      状态: value,
+      备注: remark,
+      更新时间: nowISO(),
+    });
+  }
+  await audit(actor.username, 'stock_status', product, `${value}${remark ? ' / ' + remark : ''}`);
+  return { ok: true, name: product, status: value, note: remark };
+}
+
 module.exports = {
   TABLES,
   PERMISSIONS,
@@ -4163,6 +4234,9 @@ module.exports = {
   saveWebsiteProductImage,
   readWebsiteProductImage,
   PRODUCT_IMAGE_MAX_BYTES,
+  STOCK_STATUS_VALUES,
+  listStockStatus,
+  saveStockStatus,
   publicWebsiteCatalog,
   adminListWebsiteCatalog,
   listPublicWebsiteCatalog,

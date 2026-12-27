@@ -561,6 +561,19 @@ route('POST', '/api/shop/orders/:id/cancel', h(async (req, res, id) => {
   send(res, 200, await data.cancelShopOrderByCustomer(cust.code, id));
 }));
 
+// ---------- 库存状态（在售 / 下架 / 封存） ----------
+route('GET', '/api/stock-status', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['stock_status', 'bonded_edit', 'shanghai_edit']);
+  if (!user) return;
+  send(res, 200, await data.listStockStatus());
+}));
+route('PUT', '/api/stock-status', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'stock_status');
+  if (!user) return;
+  const body = await readBody(req);
+  send(res, 200, await data.saveStockStatus(user, body['产品名称'], body['状态'], body['备注']));
+}));
+
 // ---------- 官网产品中心（后台管理，需 product_edit 权限） ----------
 route('GET', '/api/admin/catalog', h(async (req, res) => {
   const user = await requirePerm(req, res, 'product_edit');
