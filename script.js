@@ -1,10 +1,7 @@
 /* =========================================================
    氧芙森林 COCOACAI
-   1) 中英文切换   2) 产品目录渲染与筛选   3) 交互
+   1) 中英文切换   2) 产品系列与产品规格展示   3) 交互
    ========================================================= */
-
-/* 商务邮箱：如需接收询价，请替换为贵司实际邮箱 */
-const BUSINESS_EMAIL = 'cocoacai.david@foxmail.com';
 
 /* ---------------- 语言包 ---------------- */
 const I18N = {
@@ -19,15 +16,14 @@ const I18N = {
     'nav.supply': '供应链与资质',
     'nav.origin': '源头实景',
     'nav.services': '服务与定制',
-    'nav.contact': '联系我们',
-    'nav.quote': '索取报价',
+    'nav.contact': '联系索样',
+    'nav.quote': '联系索样',
 
     'hero.eyebrow': 'AMAZON SUPERFOOD · RAW MATERIAL SUPPLY',
     'hero.title': '甄选亚马逊雨林超级食物<br><span>巴西莓 · 针叶樱桃 · 马黛茶</span>',
     'hero.lede': '从巴西帕拉州产地到中国工厂。我们专注巴西莓、马黛茶等超级食物原料的进口、冷链仓储与定制供应，为现制饮品、烘焙、乳品及健康食品企业提供稳定的 B 端解决方案。',
     'hero.cta1': '查看产品目录',
-    'hero.cta2': '商务合作',
-    'hero.cta3': '索取样品',
+    'hero.cta2': '联系索样',
     'hero.cta.shop': '进入氧芙商城',
 
     'unit.year': '年',
@@ -62,11 +58,21 @@ const I18N = {
     'prod.title': '产品中心',
     'prod.tag': 'PRODUCT CATALOGUE',
     'prod.note': '以上为标准品规格，可按客户需求提供定制分装、复配与贴牌服务。完整规格书与批次检测报告请联系商务索取。',
-    'cat.all': '全部产品',
-    'cat.pulp': '巴西莓浆 · 汁',
-    'cat.powder': '巴西莓粉',
-    'cat.mate': '马黛茶 · 针叶樱桃',
-    'cat.other': '其他超级食物',
+    'prod.lede': '按交付形态与应用场景划分为四个系列，点击系列查看代表产品与规格；完整目录、规格书与批次检测报告请通过联系索样获取。',
+    'prod.close': '收起产品',
+    'prod.represent': '代表产品',
+    'series.raw.name': '工业端原料系列',
+    'series.raw.en': 'INDUSTRIAL INGREDIENTS',
+    'series.raw.desc': '面向工厂与品牌端的大包装原料：常温浆汁、马黛原叶与浓缩汁、针叶樱桃及多种超级食物原料。',
+    'series.powder.name': '成品粉剂系列',
+    'series.powder.en': 'FINISHED POWDERS',
+    'series.powder.desc': '速溶、冻干与复配粉剂，覆盖巴西莓与针叶樱桃，适配固体饮料、烘焙、乳品与大健康应用。',
+    'series.pulp.name': '成品浆系列',
+    'series.pulp.en': 'FINISHED PULPS',
+    'series.pulp.desc': '冷冻巴西莓浆与 HPP 复合莓浆，适配现制饮品、巴西莓碗、酸奶乳品与烘焙。',
+    'series.ice.name': '冰品系列',
+    'series.ice.en': 'FROZEN DESSERTS',
+    'series.ice.desc': '面向冰淇淋、雪葩与雪泥应用的碗基底与冰品原料，支持口味与规格定制。',
 
     'supply.title': '供应链与资质',
     'supply.tag': 'FROM ORCHARD TO FACTORY',
@@ -109,27 +115,20 @@ const I18N = {
     'svc.app4': '烘焙 · 慕斯', 'svc.app5': '冰淇淋 · 雪葩', 'svc.app6': 'RTD 饮料',
     'svc.app7': '大健康 · 固体饮料',
 
-    'contact.title': '联系我们',
-    'contact.tag': 'ENQUIRY',
+    'contact.title': '联系索样',
+    'contact.tag': 'CONTACT & SAMPLE',
     'contact.lead': '原料询价 · 样品申请 · 定制开发',
-    'contact.desc': '告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。',
+    'contact.desc': '告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。首次样品免费，运费到付，销售经理将在 1 个工作日内与您确认。',
+    'contact.p1': '首次样品免费',
+    'contact.p2': '1 个工作日内响应',
+    'contact.p3': '-18℃ 冷链 · 运费到付',
+    'contact.cta': '填写联系索样单',
+    'contact.status': '查询样品进度 →',
+    'contact.note': '索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。',
     'contact.k1': '公司', 'contact.v1': '氧芙森林（中国）· 海南芙氧国际贸易有限公司',
     'contact.k2': '业务范围', 'contact.v2': '中国 · 东南亚 · 日韩 · 欧美',
     'contact.k3': '主营', 'contact.v3': '巴西莓 · 马黛茶 · 针叶樱桃 · 超级食物原料',
     'contact.k4': '服务', 'contact.v4': '进口贸易 · 冷链仓储 · OEM / ODM',
-
-    'form.name': '姓名', 'form.namePh': '请输入您的姓名',
-    'form.company': '公司名称', 'form.companyPh': '请输入公司名称',
-    'form.email': '邮箱', 'form.emailPh': 'name@company.com',
-    'form.phone': '电话 / 微信', 'form.phonePh': '便于我们联系您',
-    'form.interest': '需求方向',
-    'form.opt1': '巴西莓浆 / 汁', 'form.opt2': '巴西莓粉', 'form.opt3': '绿马黛茶',
-    'form.opt4': '针叶樱桃', 'form.opt5': '其他超级食物', 'form.opt6': 'OEM / ODM 定制',
-    'form.message': '需求说明', 'form.messagePh': '规格、预计用量、交付时间等',
-    'form.submit': '提交需求',
-    'form.note': '提交后将通过您的邮件客户端发送至我方商务邮箱，我们会在 1 个工作日内回复。',
-    'form.ok': '已生成询价邮件，请在邮件客户端中确认发送。',
-    'form.err': '请填写姓名与邮箱后再提交。',
 
     'footer.sub': '亚马逊超级食物原料供应 · 巴西莓 · 马黛茶',
     'footer.c1': '产品', 'footer.c2': '公司', 'footer.c3': '业务',
@@ -154,15 +153,14 @@ const I18N = {
     'nav.supply': 'Supply Chain',
     'nav.origin': 'From Brazil',
     'nav.services': 'Services',
-    'nav.contact': 'Contact',
-    'nav.quote': 'Request Quote',
+    'nav.contact': 'Contact & Samples',
+    'nav.quote': 'Contact & Samples',
 
     'hero.eyebrow': 'AMAZON SUPERFOOD · RAW MATERIAL SUPPLY',
     'hero.title': 'Selected Amazon Superfoods<br><span>Açaí · Acerola · Yerba Mate</span>',
     'hero.lede': 'From Pará, Brazil to factories in China. We import, cold-store and custom-supply açaí, yerba mate and other Amazonian raw materials, providing stable B2B solutions for beverage, bakery, dairy and health-food brands.',
     'hero.cta1': 'View Catalogue',
-    'hero.cta2': 'Business Enquiry',
-    'hero.cta3': 'Request Sample',
+    'hero.cta2': 'Contact & Samples',
     'hero.cta.shop': 'Enter Cocoacai Shop',
 
     'unit.year': ' yrs',
@@ -197,11 +195,21 @@ const I18N = {
     'prod.title': 'Product Catalogue',
     'prod.tag': 'PRODUCT CATALOGUE',
     'prod.note': 'Specifications above are standard items. Custom repacking, blending and private label are available. Please contact our sales team for full spec sheets and batch test reports.',
-    'cat.all': 'All Products',
-    'cat.pulp': 'Açaí Pulp & Juice',
-    'cat.powder': 'Açaí Powder',
-    'cat.mate': 'Mate & Acerola',
-    'cat.other': 'Other Superfoods',
+    'prod.lede': 'Four series by format and application. Open a series to view representative products and specifications; full catalogue, spec sheets and batch reports are available via Contact & Samples.',
+    'prod.close': 'Collapse',
+    'prod.represent': 'Representative',
+    'series.raw.name': 'Industrial Ingredients',
+    'series.raw.en': 'INDUSTRIAL INGREDIENTS',
+    'series.raw.desc': 'Bulk ingredients for factories and brands: ambient pulp and juice, yerba mate leaf and concentrate, acerola and other superfoods.',
+    'series.powder.name': 'Finished Powders',
+    'series.powder.en': 'FINISHED POWDERS',
+    'series.powder.desc': 'Instant, freeze-dried and blended powders of açaí and acerola for powdered drinks, bakery, dairy and health food.',
+    'series.pulp.name': 'Finished Pulps',
+    'series.pulp.en': 'FINISHED PULPS',
+    'series.pulp.desc': 'Frozen açaí pulp and HPP mixed-berry pulp for beverages, açaí bowls, yoghurt, dairy and bakery.',
+    'series.ice.name': 'Frozen Desserts',
+    'series.ice.en': 'FROZEN DESSERTS',
+    'series.ice.desc': 'Bowl bases and ingredients for ice cream, sorbet and slush applications, with custom flavours and formats.',
 
     'supply.title': 'Supply Chain & Documents',
     'supply.tag': 'FROM ORCHARD TO FACTORY',
@@ -244,27 +252,20 @@ const I18N = {
     'svc.app4': 'Bakery & mousse', 'svc.app5': 'Ice cream & sorbet', 'svc.app6': 'RTD drinks',
     'svc.app7': 'Health food & powder drinks',
 
-    'contact.title': 'Contact',
-    'contact.tag': 'ENQUIRY',
+    'contact.title': 'Contact & Samples',
+    'contact.tag': 'CONTACT & SAMPLE',
     'contact.lead': 'Pricing · Samples · Custom Development',
-    'contact.desc': 'Tell us your product direction and volume, and we will propose specifications, pricing and samples.',
+    'contact.desc': 'Tell us your product direction and volume, and we will propose specifications, pricing and samples. First samples are free with freight collect; our sales manager confirms within one business day.',
+    'contact.p1': 'First samples free',
+    'contact.p2': 'Reply within 1 business day',
+    'contact.p3': '-18°C cold chain · freight collect',
+    'contact.cta': 'Open Contact & Sample Form',
+    'contact.status': 'Track sample status →',
+    'contact.note': 'Samples, enquiries and business cooperation are submitted through one form and go directly into our sales follow-up process.',
     'contact.k1': 'Company', 'contact.v1': 'COCOACAI (China) · Hainan Fuyang International Trading Co., Ltd.',
     'contact.k2': 'Markets', 'contact.v2': 'China · Southeast Asia · Japan & Korea · Europe & US',
     'contact.k3': 'Main Lines', 'contact.v3': 'Açaí · Yerba mate · Acerola · Superfood ingredients',
     'contact.k4': 'Services', 'contact.v4': 'Import trading · Cold-chain storage · OEM / ODM',
-
-    'form.name': 'Name', 'form.namePh': 'Your name',
-    'form.company': 'Company', 'form.companyPh': 'Company name',
-    'form.email': 'Email', 'form.emailPh': 'name@company.com',
-    'form.phone': 'Phone / WeChat', 'form.phonePh': 'How we can reach you',
-    'form.interest': 'Product Interest',
-    'form.opt1': 'Açaí pulp / juice', 'form.opt2': 'Açaí powder', 'form.opt3': 'Green yerba mate',
-    'form.opt4': 'Acerola', 'form.opt5': 'Other superfoods', 'form.opt6': 'OEM / ODM customization',
-    'form.message': 'Requirements', 'form.messagePh': 'Specification, estimated volume, delivery schedule',
-    'form.submit': 'Send Enquiry',
-    'form.note': 'Your email client will open with the enquiry prepared for our sales inbox. We reply within one business day.',
-    'form.ok': 'Enquiry created — please confirm sending in your email client.',
-    'form.err': 'Please fill in your name and email before submitting.',
 
     'footer.sub': 'Amazon superfood raw materials · Açaí · Yerba mate',
     'footer.c1': 'Products', 'footer.c2': 'Company', 'footer.c3': 'Business',
@@ -509,6 +510,30 @@ PRODUCTS.forEach((p) => {
   if (key) p.img = 'assets/products/' + key + '.jpg';
 });
 
+/* ---------------- 产品系列（首页默认只展示系列，不展开全部产品） ---------------- */
+const SERIES = [
+  { id: 'raw', no: '01', colors: ['#2E5B32', '#17301A'] },
+  { id: 'powder', no: '02', colors: ['#5A2A6B', '#2A0E33'] },
+  { id: 'pulp', no: '03', colors: ['#4C1050', '#2A0726'] },
+  { id: 'ice', no: '04', colors: ['#3E6E8C', '#1B3446'] }
+];
+
+// 按实际交付形态归档；未列出的其他超级食物统一归入工业端原料
+const PRODUCT_SERIES = {
+  '巴西莓浆 14%': 'pulp',
+  '冷冻巴西莓浆 HPP': 'pulp',
+  '巴西莓馥莓浆 HPP': 'pulp',
+  '巴西莓汁（常温）': 'raw',
+  '巴西莓浆（常温）': 'raw',
+  '巴西莓碗基底': 'ice',
+  '速溶巴西莓粉': 'powder',
+  '巴西莓冻干粉': 'powder',
+  '巴西莓花青冻干粉': 'powder',
+  '巴西莓馥莓冻干粉': 'powder',
+  '针叶樱桃冻干粉': 'powder'
+};
+PRODUCTS.forEach((p) => { p.series = PRODUCT_SERIES[p.name.zh] || 'raw'; });
+
 /* ---------------- 状态 ---------------- */
 const store = {
   get(k) {
@@ -520,7 +545,7 @@ const store = {
 };
 
 let currentLang = store.get('cocoacai-lang') === 'en' ? 'en' : 'zh';
-let currentCat = 'all';
+let currentSeries = null;
 
 const $ = (sel) => document.querySelector(sel);
 const dict = () => I18N[currentLang];
@@ -561,16 +586,60 @@ function productCard(p) {
     </article>`;
 }
 
-function renderProducts() {
+/* ---------------- 渲染产品系列 ---------------- */
+function seriesProducts(id) {
+  return PRODUCTS.filter(p => p.series === id);
+}
+
+function renderSeries() {
+  const grid = $('#seriesGrid');
+  const t = dict();
+  grid.innerHTML = SERIES.map(s => {
+    const list = seriesProducts(s.id);
+    const names = list.slice(0, 3).map(p => p.name[currentLang]).join(' · ');
+    return `
+      <button type="button" class="series-card${currentSeries === s.id ? ' is-active' : ''}" data-series="${s.id}" style="--c1:${s.colors[0]};--c2:${s.colors[1]}" aria-expanded="${currentSeries === s.id}">
+        <span class="series-no">${s.no}</span>
+        <span class="series-en">${t[`series.${s.id}.en`]}</span>
+        <span class="series-name">${t[`series.${s.id}.name`]}</span>
+        <span class="series-desc">${t[`series.${s.id}.desc`]}</span>
+        <span class="series-represent"><em>${t['prod.represent']}</em>${names}</span>
+        <span class="series-meta">
+          <span class="series-count">${t.count.replace('{n}', list.length)}</span>
+          <span class="series-arrow" aria-hidden="true">→</span>
+        </span>
+      </button>`;
+  }).join('');
+}
+
+function renderSeriesDetail(id) {
+  const s = SERIES.find(x => x.id === id);
+  if (!s) return;
+  const list = seriesProducts(id);
+  $('#seriesDetailTitle').textContent = `${dict()[`series.${id}.name`]} · ${dict().count.replace('{n}', list.length)}`;
   const grid = $('#catalogGrid');
-  const list = currentCat === 'all' ? PRODUCTS : PRODUCTS.filter(p => p.cat === currentCat);
   grid.innerHTML = list.map(productCard).join('');
-  $('#catalogCount').textContent = dict().count.replace('{n}', list.length);
+  $('#seriesDetail').classList.remove('hidden');
   grid.querySelectorAll('.p-card').forEach((el, i) => {
     el.classList.add('reveal');
     el.style.transitionDelay = Math.min(i * 30, 240) + 'ms';
   });
   observeReveal();
+}
+
+function openSeries(id, scroll) {
+  currentSeries = id;
+  renderSeries();
+  renderSeriesDetail(id);
+  if (scroll) {
+    $('#seriesDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function closeSeries() {
+  currentSeries = null;
+  $('#seriesDetail').classList.add('hidden');
+  renderSeries();
 }
 
 /* ---------------- 语言切换 ---------------- */
@@ -597,7 +666,8 @@ function applyLang(lang) {
     b.classList.toggle('is-active', b.dataset.lang === lang);
   });
 
-  renderProducts();
+  renderSeries();
+  if (currentSeries) renderSeriesDetail(currentSeries);
 }
 
 /* ---------------- 滚动出现 ---------------- */
@@ -623,13 +693,18 @@ function init() {
     btn.addEventListener('click', () => applyLang(btn.dataset.lang));
   });
 
-  /* 分类筛选 */
-  $('#tabs').addEventListener('click', (e) => {
-    const btn = e.target.closest('.tab');
+  /* 系列展开 / 收起 */
+  $('#seriesGrid').addEventListener('click', (e) => {
+    const btn = e.target.closest('.series-card');
     if (!btn) return;
-    currentCat = btn.dataset.cat;
-    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('is-active', t === btn));
-    renderProducts();
+    if (currentSeries === btn.dataset.series) closeSeries();
+    else openSeries(btn.dataset.series, true);
+  });
+  $('#seriesClose').addEventListener('click', closeSeries);
+
+  /* 页脚系列快捷入口 */
+  document.querySelectorAll('[data-series-link]').forEach(a => {
+    a.addEventListener('click', () => openSeries(a.dataset.seriesLink, false));
   });
 
   /* 移动端菜单 */
@@ -652,58 +727,12 @@ function init() {
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
 
-  /* 询价表单 → 邮件 */
-  const form = $('#enquiryForm');
-  const status = $('#formStatus');
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const t = dict();
-    const data = new FormData(form);
-    const name = (data.get('name') || '').toString().trim();
-    const email = (data.get('email') || '').toString().trim();
-
-    if (!name || !email) {
-      status.textContent = t['form.err'];
-      status.classList.add('is-error');
-      return;
-    }
-
-    const lines = currentLang === 'zh'
-      ? [
-          `姓名：${name}`,
-          `公司：${data.get('company') || '-'}`,
-          `邮箱：${email}`,
-          `电话/微信：${data.get('phone') || '-'}`,
-          `需求方向：${data.get('interest') || '-'}`,
-          '',
-          `需求说明：${data.get('message') || '-'}`
-        ]
-      : [
-          `Name: ${name}`,
-          `Company: ${data.get('company') || '-'}`,
-          `Email: ${email}`,
-          `Phone/WeChat: ${data.get('phone') || '-'}`,
-          `Interest: ${data.get('interest') || '-'}`,
-          '',
-          `Requirements: ${data.get('message') || '-'}`
-        ];
-
-    const subject = currentLang === 'zh'
-      ? `原料询价｜${name}${data.get('company') ? ' · ' + data.get('company') : ''}`
-      : `Enquiry | ${name}${data.get('company') ? ' · ' + data.get('company') : ''}`;
-
-    window.location.href = `mailto:${BUSINESS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\n'))}`;
-
-    status.classList.remove('is-error');
-    status.textContent = t['form.ok'];
-  });
-
   /* 初始语言 */
   applyLang(currentLang);
 
   /* 给静态模块加出现动画 */
   ['#about .about-grid', '#business .biz-grid', '#supply .supply-grid',
-   '#origin .origin-grid', '#services .svc-grid', '#services .app-strip', '#contact .contact-grid'].forEach(sel => {
+   '#origin .origin-grid', '#services .svc-grid', '#services .app-strip', '#contact .contact-panel'].forEach(sel => {
     const el = document.querySelector(sel);
     if (el) el.classList.add('reveal');
   });

@@ -912,3 +912,127 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
   .hero-cta .btn { width: 100%; text-align: center; justify-content: center; }
   .hero-lede { font-size: 14px; }
 }
+
+/* ---------------- 通用 ---------------- */
+.hidden { display: none !important; }
+.btn-lg { height: 52px; padding: 0 34px; font-size: 15px; }
+
+/* 导航：联系索样为首要转化入口，视觉上与普通栏目区分 */
+.main-nav a.nav-sample { color: var(--forest-800); font-weight: 600; }
+
+/* ---------------- 产品系列（默认只显示四个系列入口） ---------------- */
+.series-lede {
+  max-width: 46em;
+  margin: -6px 0 30px;
+  font-size: 14px;
+  color: var(--ink-2);
+  line-height: 1.95;
+}
+.series-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.series-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px 22px 20px;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--c1);
+  transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s var(--ease);
+}
+.series-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--c1);
+  box-shadow: 0 12px 26px rgba(10,31,23,.08);
+}
+.series-card.is-active { border-color: var(--c1); box-shadow: inset 0 0 0 1px var(--c1); }
+.series-no { font-size: 12px; letter-spacing: .18em; color: var(--gold); }
+.series-en { font-size: 10px; letter-spacing: .14em; color: var(--muted); }
+.series-name { font-size: 19px; font-weight: 600; color: var(--ink); letter-spacing: .02em; }
+.series-desc { flex: 1; font-size: 12.5px; color: var(--ink-2); line-height: 1.85; }
+.series-represent {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.series-represent em {
+  display: block;
+  margin-bottom: 4px;
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: .12em;
+  color: var(--gold);
+}
+.series-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.series-count { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.series-arrow { font-size: 18px; color: var(--c1); transition: transform .25s var(--ease); }
+.series-card:hover .series-arrow { transform: translateX(4px); }
+.series-card.is-active .series-arrow { transform: rotate(90deg); }
+
+.series-detail { margin-top: 26px; scroll-margin-top: calc(var(--header-h) + 20px); }
+.series-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.series-detail-head h3 { font-size: 17px; }
+.series-close {
+  padding: 7px 16px;
+  font-size: 12.5px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  transition: border-color .2s;
+}
+.series-close:hover { border-color: var(--forest-700); }
+
+/* ---------------- 联系索样（深色高亮转化区） ---------------- */
+.sec-contact { background: var(--forest-800); color: rgba(255,255,255,.75); }
+.contact-panel { display: grid; grid-template-columns: 1.15fr .85fr; gap: 64px; align-items: stretch; }
+.contact-main h3 { color: #fff; font-size: 24px; letter-spacing: .03em; margin-bottom: 14px; }
+.contact-desc { max-width: 36em; font-size: 14px; line-height: 1.95; color: rgba(255,255,255,.72); }
+.contact-points { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 30px; }
+.contact-points li {
+  padding: 6px 14px;
+  font-size: 12.5px;
+  letter-spacing: .04em;
+  color: #F1E7D6;
+  border: 1px solid rgba(176,141,87,.55);
+}
+.contact-actions { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.contact-status-link {
+  font-size: 13px;
+  color: rgba(255,255,255,.8);
+  border-bottom: 1px solid rgba(255,255,255,.35);
+  padding-bottom: 3px;
+  transition: color .2s, border-color .2s;
+}
+.contact-status-link:hover { color: #fff; border-color: #fff; }
+.contact-note { margin-top: 18px; font-size: 12px; line-height: 1.8; color: rgba(255,255,255,.5); }
+.contact-aside {
+  padding: 26px 28px;
+  background: rgba(255,255,255,.04);
+  border: 1px solid rgba(255,255,255,.12);
+}
+.sec-contact .contact-list > div { border-bottom-color: rgba(255,255,255,.12); }
+.sec-contact .contact-list > div:last-child { border-bottom: 0; }
+.sec-contact .contact-list dt { color: rgba(255,255,255,.5); }
+.sec-contact .contact-list dd { color: rgba(255,255,255,.85); }
+
+@media (max-width: 1080px) {
+  .series-grid { grid-template-columns: repeat(2, 1fr); }
+  .contact-panel { grid-template-columns: 1fr; gap: 36px; }
+}
+
+@media (max-width: 520px) {
+  .series-grid { grid-template-columns: 1fr; }
+  .contact-main h3 { font-size: 20px; }
+  .contact-actions { align-items: stretch; flex-direction: column; gap: 14px; }
+  .contact-actions .btn { width: 100%; }
+  .contact-status-link { align-self: flex-start; }
+  .contact-aside { padding: 22px 20px; }
+}

@@ -24,14 +24,14 @@
     </a>
 
     <nav class="main-nav" id="mainNav">
+      <a href="#products" data-i18n="nav.products">产品中心</a>
       <a href="#about" data-i18n="nav.about">关于我们</a>
       <a href="#business" data-i18n="nav.business">业务范围</a>
-      <a href="#products" data-i18n="nav.products">产品中心</a>
       <a href="/shop" class="nav-shop" data-i18n="nav.shop">氧芙商城</a>
       <a href="#supply" data-i18n="nav.supply">供应链与资质</a>
       <a href="#origin" data-i18n="nav.origin">源头实景</a>
       <a href="#services" data-i18n="nav.services">服务与定制</a>
-      <a href="#contact" data-i18n="nav.contact">联系我们</a>
+      <a href="#contact" class="nav-sample" data-i18n="nav.contact">联系索样</a>
       <span class="nav-divider"></span>
       <a href="/app" class="nav-cta">工作台</a>
     </nav>
@@ -42,7 +42,7 @@
         <span class="lang-sep">/</span>
         <button type="button" data-lang="en">EN</button>
       </div>
-      <a href="#contact" class="btn btn-dark btn-sm" data-i18n="nav.quote">索取报价</a>
+      <a href="#contact" class="btn btn-gold btn-sm" data-i18n="nav.quote">联系索样</a>
       <button type="button" class="menu-btn" id="menuBtn" aria-label="menu" aria-expanded="false">
         <span></span><span></span><span></span>
       </button>
@@ -65,10 +65,9 @@
     <h1 data-i18n-html="hero.title">甄选亚马逊雨林超级食物<br><span>巴西莓 · 针叶樱桃 · 马黛茶</span></h1>
     <p class="hero-lede" data-i18n="hero.lede">从巴西帕拉州产地到中国工厂。我们专注巴西莓、马黛茶等超级食物原料的进口、冷链仓储与定制供应，为现制饮品、烘焙、乳品及健康食品企业提供稳定的 B 端解决方案。</p>
     <div class="hero-cta">
-      <a href="/shop" class="btn btn-gold" data-i18n="hero.cta.shop">进入氧芙商城</a>
-      <a href="#products" class="btn btn-light" data-i18n="hero.cta1">查看产品目录</a>
-      <a href="#contact" class="btn btn-outline-light" data-i18n="hero.cta2">商务合作</a>
-      <a href="/app/order.html?type=sample" class="btn btn-light" data-i18n="hero.cta3">索取样品</a>
+      <a href="#contact" class="btn btn-gold" data-i18n="hero.cta2">联系索样</a>
+      <a href="/shop" class="btn btn-light" data-i18n="hero.cta.shop">进入氧芙商城</a>
+      <a href="#products" class="btn btn-outline-light" data-i18n="hero.cta1">查看产品目录</a>
     </div>
   </div>
 
@@ -94,11 +93,36 @@
   </div>
 </section>
 
+<!-- ============ 产品中心（置于关于我们之前，默认只展示四个系列） ============ -->
+<section class="sec sec-alt" id="products">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="sec-index">01</span>
+      <h2 data-i18n="prod.title">产品中心</h2>
+      <span class="sec-tag" data-i18n="prod.tag">PRODUCT CATALOGUE</span>
+    </div>
+
+    <p class="series-lede" data-i18n="prod.lede">按交付形态与应用场景划分为四个系列，点击系列查看代表产品与规格；完整目录、规格书与批次检测报告请通过联系索样获取。</p>
+
+    <div class="series-grid" id="seriesGrid"></div>
+
+    <div class="series-detail hidden" id="seriesDetail">
+      <div class="series-detail-head">
+        <h3 id="seriesDetailTitle"></h3>
+        <button type="button" class="series-close" id="seriesClose" data-i18n="prod.close">收起产品</button>
+      </div>
+      <div class="catalog-grid" id="catalogGrid"></div>
+    </div>
+
+    <p class="catalog-note" data-i18n="prod.note">以上为标准品规格，可按客户需求提供定制分装、复配与贴牌服务。完整规格书与批次检测报告请联系商务索取。</p>
+  </div>
+</section>
+
 <!-- ============ 关于我们 ============ -->
 <section class="sec" id="about">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">01</span>
+      <span class="sec-index">02</span>
       <h2 data-i18n="about.title">关于我们</h2>
       <span class="sec-tag" data-i18n="about.tag">TRADING &amp; SUPPLY CHAIN</span>
     </div>
@@ -129,7 +153,7 @@
 <section class="sec sec-alt" id="business">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">02</span>
+      <span class="sec-index">03</span>
       <h2 data-i18n="biz.title">业务范围</h2>
       <span class="sec-tag" data-i18n="biz.tag">WHAT WE DO</span>
     </div>
@@ -159,32 +183,6 @@
         <p data-i18n="biz.3.d">从规格分装、包装贴牌到配方打样，承接 50g–20kg 多规格定制，输出可直接上市的产品。</p>
       </article>
     </div>
-  </div>
-</section>
-
-<!-- ============ 产品中心 ============ -->
-<section class="sec" id="products">
-  <div class="wrap">
-    <div class="sec-head">
-      <span class="sec-index">03</span>
-      <h2 data-i18n="prod.title">产品中心</h2>
-      <span class="sec-tag" data-i18n="prod.tag">PRODUCT CATALOGUE</span>
-    </div>
-
-    <div class="catalog-bar">
-      <div class="tabs" id="tabs">
-        <button type="button" class="tab is-active" data-cat="all" data-i18n="cat.all">全部产品</button>
-        <button type="button" class="tab" data-cat="pulp" data-i18n="cat.pulp">巴西莓浆 · 汁</button>
-        <button type="button" class="tab" data-cat="powder" data-i18n="cat.powder">巴西莓粉</button>
-        <button type="button" class="tab" data-cat="mate" data-i18n="cat.mate">马黛茶 · 针叶樱桃</button>
-        <button type="button" class="tab" data-cat="other" data-i18n="cat.other">其他超级食物</button>
-      </div>
-      <p class="catalog-count" id="catalogCount"></p>
-    </div>
-
-    <div class="catalog-grid" id="catalogGrid"></div>
-
-    <p class="catalog-note" data-i18n="prod.note">以上为标准品规格，可按客户需求提供定制分装、复配与贴牌服务。完整规格书与批次检测报告请联系商务索取。</p>
   </div>
 </section>
 
@@ -340,20 +338,34 @@
   </div>
 </section>
 
-<!-- ============ 联系我们 ============ -->
-<section class="sec" id="contact">
+<!-- ============ 联系索样（原「索取样品」与「联系我们」合并，表单沿用原索样页） ============ -->
+<section class="sec sec-contact" id="contact">
   <div class="wrap">
-    <div class="sec-head">
+    <div class="sec-head sec-head--dark">
       <span class="sec-index">07</span>
-      <h2 data-i18n="contact.title">联系我们</h2>
-      <span class="sec-tag" data-i18n="contact.tag">ENQUIRY</span>
+      <h2 data-i18n="contact.title">联系索样</h2>
+      <span class="sec-tag" data-i18n="contact.tag">CONTACT &amp; SAMPLE</span>
     </div>
 
-    <div class="contact-grid">
-      <div class="contact-side">
+    <div class="contact-panel">
+      <div class="contact-main">
         <h3 data-i18n="contact.lead">原料询价 · 样品申请 · 定制开发</h3>
-        <p data-i18n="contact.desc">告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。</p>
+        <p class="contact-desc" data-i18n="contact.desc">告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。首次样品免费，运费到付，销售经理将在 1 个工作日内与您确认。</p>
 
+        <ul class="contact-points">
+          <li data-i18n="contact.p1">首次样品免费</li>
+          <li data-i18n="contact.p2">1 个工作日内响应</li>
+          <li data-i18n="contact.p3">-18℃ 冷链 · 运费到付</li>
+        </ul>
+
+        <div class="contact-actions">
+          <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-i18n="contact.cta">填写联系索样单</a>
+          <a href="/app/order-status.html" class="contact-status-link" data-i18n="contact.status">查询样品进度 →</a>
+        </div>
+        <p class="contact-note" data-i18n="contact.note">索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。</p>
+      </div>
+
+      <aside class="contact-aside">
         <dl class="contact-list">
           <div>
             <dt data-i18n="contact.k1">公司</dt>
@@ -372,52 +384,7 @@
             <dd data-i18n="contact.v4">进口贸易 · 冷链仓储 · OEM / ODM</dd>
           </div>
         </dl>
-      </div>
-
-      <form class="enquiry" id="enquiryForm" novalidate>
-        <div class="field-row">
-          <label class="field">
-            <span data-i18n="form.name">姓名</span>
-            <input type="text" name="name" required data-i18n-placeholder="form.namePh" placeholder="请输入您的姓名">
-          </label>
-          <label class="field">
-            <span data-i18n="form.company">公司名称</span>
-            <input type="text" name="company" data-i18n-placeholder="form.companyPh" placeholder="请输入公司名称">
-          </label>
-        </div>
-
-        <div class="field-row">
-          <label class="field">
-            <span data-i18n="form.email">邮箱</span>
-            <input type="email" name="email" required data-i18n-placeholder="form.emailPh" placeholder="name@company.com">
-          </label>
-          <label class="field">
-            <span data-i18n="form.phone">电话 / 微信</span>
-            <input type="tel" name="phone" data-i18n-placeholder="form.phonePh" placeholder="便于我们联系您">
-          </label>
-        </div>
-
-        <label class="field">
-          <span data-i18n="form.interest">需求方向</span>
-          <select name="interest">
-            <option data-i18n="form.opt1">巴西莓浆 / 汁</option>
-            <option data-i18n="form.opt2">巴西莓粉</option>
-            <option data-i18n="form.opt3">绿马黛茶</option>
-            <option data-i18n="form.opt4">针叶樱桃</option>
-            <option data-i18n="form.opt5">其他超级食物</option>
-            <option data-i18n="form.opt6">OEM / ODM 定制</option>
-          </select>
-        </label>
-
-        <label class="field">
-          <span data-i18n="form.message">需求说明</span>
-          <textarea name="message" rows="4" data-i18n-placeholder="form.messagePh" placeholder="规格、预计用量、交付时间等"></textarea>
-        </label>
-
-        <button type="submit" class="btn btn-dark btn-block" data-i18n="form.submit">提交需求</button>
-        <p class="form-note" data-i18n="form.note">提交后将通过您的邮件客户端发送至我方商务邮箱，我们会在 1 个工作日内回复。</p>
-        <p class="form-status" id="formStatus" role="status"></p>
-      </form>
+      </aside>
     </div>
   </div>
 </section>
@@ -434,10 +401,10 @@
     <div class="footer-cols">
       <div>
         <h4 data-i18n="footer.c1">产品</h4>
-        <a href="#products" data-i18n="cat.pulp">巴西莓浆 · 汁</a>
-        <a href="#products" data-i18n="cat.powder">巴西莓粉</a>
-        <a href="#products" data-i18n="cat.mate">马黛茶 · 针叶樱桃</a>
-        <a href="#products" data-i18n="cat.other">其他超级食物</a>
+        <a href="#products" data-series-link="raw" data-i18n="series.raw.name">工业端原料系列</a>
+        <a href="#products" data-series-link="powder" data-i18n="series.powder.name">成品粉剂系列</a>
+        <a href="#products" data-series-link="pulp" data-i18n="series.pulp.name">成品浆系列</a>
+        <a href="#products" data-series-link="ice" data-i18n="series.ice.name">冰品系列</a>
       </div>
       <div>
         <h4 data-i18n="footer.c2">公司</h4>
