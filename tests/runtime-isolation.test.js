@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-process.env.APP_ENV = 'staging';
+process.env.COCOACAI_ENV = 'staging';
 process.env.DATA_ACCESS_MODE = 'readwrite';
 process.env.ALLOW_TABLE_AUTO_CREATE = '0';
 
@@ -47,7 +47,7 @@ test('未显式允许写入时，所有飞书写入口均在网络请求前拒�
       console.log(JSON.stringify({ runtime: lark.RUNTIME, blocked: results }));
     })().catch((error) => { console.error(error); process.exit(1); });
   `;
-  const result = probeRuntime({ APP_ENV: 'staging', DATA_ACCESS_MODE: 'readonly' }, script);
+  const result = probeRuntime({ COCOACAI_ENV: 'staging', DATA_ACCESS_MODE: 'readonly' }, script);
   assert.equal(result.runtime.environment, 'staging');
   assert.equal(result.runtime.readOnly, true);
   assert.deepEqual(result.blocked, Array(8).fill(true));
@@ -56,14 +56,14 @@ test('未显式允许写入时，所有飞书写入口均在网络请求前拒�
 test('环境缺失、非法或生产标识不匹配时安全失败为只读', () => {
   const script = `const lark = require('./server/lark'); console.log(JSON.stringify(lark.RUNTIME));`;
   for (const env of [
-    { APP_ENV: '', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' },
-    { APP_ENV: 'invalid', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' },
-    { APP_ENV: 'production', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'development' },
-    { APP_ENV: 'production', DATA_ACCESS_MODE: '', NODE_ENV: 'production' },
+    { COCOACAI_ENV: '', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' },
+    { COCOACAI_ENV: 'invalid', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' },
+    { COCOACAI_ENV: 'production', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'development' },
+    { COCOACAI_ENV: 'production', DATA_ACCESS_MODE: '', NODE_ENV: 'production' },
   ]) {
     assert.equal(probeRuntime(env, script).readOnly, true);
   }
-  assert.equal(probeRuntime({ APP_ENV: 'production', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' }, script).readOnly, false);
+  assert.equal(probeRuntime({ COCOACAI_ENV: 'production', DATA_ACCESS_MODE: 'readwrite', NODE_ENV: 'production' }, script).readOnly, false);
 });
 
 test('匿名目录初始化缺少显式开关时不会建表', async () => {

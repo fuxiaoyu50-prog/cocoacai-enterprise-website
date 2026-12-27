@@ -9,7 +9,7 @@ const TIMEOUT_MS = Number(process.env.LARK_TIMEOUT_MS || 15000);
 // 慢请求日志阈值：超过该耗时的飞书调用写入运行日志，便于定位性能瓶颈
 const SLOW_MS = Number(process.env.LARK_SLOW_LOG_MS || 800);
 const VALID_ENVIRONMENTS = new Set(['development', 'staging', 'production']);
-const configuredEnvironment = String(process.env.APP_ENV || '').trim().toLowerCase();
+const configuredEnvironment = String(process.env.COCOACAI_ENV || process.env.APP_ENV || '').trim().toLowerCase();
 const runtimeEnvironment = configuredEnvironment || 'development';
 const dataAccessMode = String(process.env.DATA_ACCESS_MODE || 'readonly').trim().toLowerCase();
 const environmentMismatch = runtimeEnvironment === 'production' && process.env.NODE_ENV !== 'production';
