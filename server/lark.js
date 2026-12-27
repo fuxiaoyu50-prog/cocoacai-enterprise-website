@@ -8,6 +8,24 @@ const API = 'https://open.feishu.cn/open-apis';
 const TIMEOUT_MS = Number(process.env.LARK_TIMEOUT_MS || 15000);
 // 慢请求日志阈值：超过该耗时的飞书调用写入运行日志，便于定位性能瓶颈
 const SLOW_MS = Number(process.env.LARK_SLOW_LOG_MS || 800);
+const VALID_ENVIRONMENTS = new Set(['development', 'staging', 'production']);
+const configuredEnvironment = String(process.env.APP_ENV || '').trim().toLowerCase();
+const runtimeEnvironment = configuredEnvironment || 'development';
+const dataAccessMode = String(process.env.DATA_ACCESS_MODE || 'readonly').trim().toLowerCase();
+const environmentMismatch = runtimeEnvironment === 'production' && process.env.NODE_ENV !== 'production';
+const RUNTIME = Object.freeze({
+  environment: VALID_ENVIRONMENTS.has(runtimeEnvironment) ? runtimeEnvironment : 'unknown',
+  mode: dataAccessMode === 'readwrite' ? 'readwrite' : 'readonly',
+  readOnly: !configuredEnvironment || !VALID_ENVIRONMENTS.has(runtimeEnvironment) || dataAccessMode !== 'readwrite' || environmentMismatch,
+});
+
+function assertWritable() {
+  if (!RUNTIME.readOnly) return;
+  const error = new Error(`当前环境为只读（${RUNTIME.environment}），禁止修改业务数据`);
+  error.status = 403;
+  error.code = 'READ_ONLY';
+  throw error;
+}
 
 function shortPath(p) {
   const s = String(p).replace(/\/apps\/[^/]+\/tables\//, '/tables/');
@@ -188,6 +206,7 @@ async function listFields(tableId) {
 }
 // 新增字段（字段已存在时会返回错误，由调用方忽略）
 async function createField(tableId, fieldName, type) {
+  assertWritable();
   return request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/fields`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -197,6 +216,7 @@ async function createField(tableId, fieldName, type) {
 
 // 新建数据表（仅用于首次初始化「生产记录」表，之后表 ID 会记入字典复用）
 async function createTable(name, fields) {
+  assertWritable();
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -224,6 +244,7 @@ async function getRecord(tableId, recordId) {
 }
 
 async function createRecord(tableId, fields) {
+  assertWritable();
   const body = { fields };
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/records`, {
     method: 'POST',
@@ -237,6 +258,7 @@ async function createRecord(tableId, fields) {
 }
 
 async function updateRecord(tableId, recordId, fields) {
+  assertWritable();
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/records/${recordId}`, {
     method: 'PUT',
     body: JSON.stringify({ fields }),
@@ -246,6 +268,7 @@ async function updateRecord(tableId, recordId, fields) {
 }
 
 async function deleteRecord(tableId, recordId) {
+  assertWritable();
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/records/${recordId}`, {
     method: 'DELETE',
   });
@@ -257,6 +280,7 @@ async function deleteRecord(tableId, recordId) {
 async function batchCreate(tableId, fieldsList) {
   const list = fieldsList || [];
   if (!list.length) return [];
+  assertWritable();
   const t0 = Date.now();
   const out = [];
   for (let i = 0; i < list.length; i += 500) {
@@ -281,6 +305,7 @@ async function batchCreate(tableId, fieldsList) {
 async function batchDelete(tableId, recordIds) {
   const ids = recordIds || [];
   if (!ids.length) return { deleted: 0 };
+  assertWritable();
   const t0 = Date.now();
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
@@ -297,6 +322,7 @@ async function batchDelete(tableId, recordIds) {
 
 // 上传附件到多维表格（销售协议等），返回 file_token
 async function uploadMedia(fileName, buf, contentType) {
+  assertWritable();
   const token = await getTenantToken();
   const form = new FormData();
   form.append('file_name', fileName);
@@ -334,4 +360,5 @@ async function downloadMedia(fileToken) {
 module.exports = {
   listRecords, getRecord, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
   batchCreate, batchDelete, toCell, clearCache, uploadMedia, downloadMedia,
+  RUNTIME, assertWritable,
 };

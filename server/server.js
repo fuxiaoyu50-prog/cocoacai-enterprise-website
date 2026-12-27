@@ -5,6 +5,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { verifyPassword, signJWT, verifyJWT } = require('./auth');
 const data = require('./data');
+const lark = require('./lark');
 const captcha = require('./captcha');
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 8000;
@@ -188,7 +189,11 @@ route('GET', '/api/me', h(async (req, res) => {
   const user = await requireAuth(req, res);
   if (user) send(res, 200, user);
 }));
-route('GET', '/api/health', (_req, res) => send(res, 200, { ok: true }));
+route('GET', '/api/health', (_req, res) => send(res, 200, {
+  ok: true,
+  environment: lark.RUNTIME.environment,
+  dataAccess: lark.RUNTIME.readOnly ? 'readonly' : 'readwrite',
+}));
 route('GET', '/api/permissions', h(async (req, res) => {
   const user = await requireAuth(req, res);
   if (user) send(res, 200, data.PERMISSIONS);
@@ -1060,20 +1065,25 @@ function bootstrap() {
   return data.seedUsers().then(afterSeeded);
 }
 
-bootstrap()
-  .then(() => listen())
-  .catch((e) => {
-    console.error('初始化失败（飞书接口不可用），服务仍将启动并提供静态页面与健康检查：', e.message);
-    listen();
-    let delay = 30000;
-    const retry = () => {
-      bootstrap().then(() => {
-        console.log('初始化重试成功，业务接口恢复可用');
-      }).catch((err) => {
-        console.error(`初始化重试失败，${Math.round(delay / 1000)}s 后继续：`, err.message);
-        setTimeout(retry, delay).unref();
-        delay = Math.min(delay * 2, 10 * 60 * 1000);
-      });
-    };
-    setTimeout(retry, delay).unref();
-  });
+if (lark.RUNTIME.readOnly) {
+  console.log(`数据环境 ${lark.RUNTIME.environment} 为只读，跳过种子写入与启动修复任务`);
+  listen();
+} else {
+  bootstrap()
+    .then(() => listen())
+    .catch((e) => {
+      console.error('初始化失败（飞书接口不可用），服务仍将启动并提供静态页面与健康检查：', e.message);
+      listen();
+      let delay = 30000;
+      const retry = () => {
+        bootstrap().then(() => {
+          console.log('初始化重试成功，业务接口恢复可用');
+        }).catch((err) => {
+          console.error(`初始化重试失败，${Math.round(delay / 1000)}s 后继续：`, err.message);
+          setTimeout(retry, delay).unref();
+          delay = Math.min(delay * 2, 10 * 60 * 1000);
+        });
+      };
+      setTimeout(retry, delay).unref();
+    });
+}

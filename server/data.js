@@ -3884,6 +3884,9 @@ function ensureWebsiteTable(key) {
         TABLES[key] = String(hit).slice(key.length + 1);
         return TABLES[key];
       }
+      if (process.env.ALLOW_TABLE_AUTO_CREATE !== '1') {
+        throw new Error(`缺少 ${key} 表配置；自动建表未显式开启`);
+      }
       const res = await lark.createTable(meta.name, meta.fields.map(([field_name, type]) => ({ field_name, type })));
       if (!res.table_id) throw new Error('未返回 table_id');
       TABLES[key] = res.table_id;
@@ -3954,6 +3957,14 @@ async function saveWebsiteProductImage(actor, id, fileName, contentType, buf) {
 const productImageIdCache = new Map();
 const productImageCache = new Map();
 const PRODUCT_IMAGE_CACHE_MAX = 80;
+const PRODUCT_IMAGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+let productImageCacheBytes = 0;
+function deleteProductImageCache(token) {
+  const entry = productImageCache.get(token);
+  if (!entry) return;
+  productImageCacheBytes = Math.max(0, productImageCacheBytes - entry.buf.length);
+  productImageCache.delete(token);
+}
 async function readWebsiteProductImage(id) {
   const key = String(id || '');
   if (!key) return null;
@@ -3973,9 +3984,11 @@ async function readWebsiteProductImage(id) {
   const mime = type === 'png' ? 'image/png' : type === 'webp' ? 'image/webp' : type === 'jpg' ? 'image/jpeg' : '';
   if (!mime) throw new Error('产品图片格式无法识别');
   const entry = { buf, type: mime, at: Date.now() };
+  deleteProductImageCache(token);
   productImageCache.set(token, entry);
-  if (productImageCache.size > PRODUCT_IMAGE_CACHE_MAX) {
-    productImageCache.delete(productImageCache.keys().next().value);
+  productImageCacheBytes += buf.length;
+  while (productImageCache.size > PRODUCT_IMAGE_CACHE_MAX || productImageCacheBytes > PRODUCT_IMAGE_CACHE_MAX_BYTES) {
+    deleteProductImageCache(productImageCache.keys().next().value);
   }
   return entry;
 }
