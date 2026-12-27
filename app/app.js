@@ -4096,11 +4096,6 @@ async function renderCatalogProducts(c) {
 }
 
 async function openCatalogProductForm(c, product, catalog) {
-  let assets = state.catalogAssets;
-  if (!assets) {
-    try { assets = await api('/api/admin/catalog/assets'); state.catalogAssets = assets; }
-    catch (e) { assets = []; toast(`素材库读取失败，可手动填写图片地址：${e.message}`, true); }
-  }
   const series = catalog.series || [];
   if (!series.length) { toast('请先创建一个产品系列', true); return; }
   const p = product || {
@@ -4128,9 +4123,8 @@ async function openCatalogProductForm(c, product, catalog) {
       <label>辅色<input name="辅色" type="color" value="${esc(p.colors[1] || '#2A0726')}" /></label>
       <div class="sales-col-span catalog-image-editor">
         <div class="catalog-image-preview-wrap"><img id="catalog-image-preview" class="catalog-image-preview ${p.img ? '' : 'hidden'}" src="${esc(p.img || '')}" alt="产品竖图预览" /><span id="catalog-image-empty" class="catalog-image-preview catalog-image-empty ${p.img ? 'hidden' : ''}">3:4<br/>竖图预览</span></div>
-        <div class="catalog-image-controls"><label>产品主图地址<input name="主图" id="catalog-image-input" value="${esc(p.img || '')}" placeholder="从下方素材库选择，或填写 https:// 图片地址" /></label><button type="button" class="btn btn-ghost" id="catalog-assets-toggle">从素材库选择（${assets.length} 张）</button><p class="muted">建议使用清晰竖图；横图会自动居中裁切，不会拉伸变形。当前不开放直接上传。</p></div>
+        <div class="catalog-image-controls"><label>产品图片（从本地上传，JPG / PNG / WebP，≤5MB）<input type="file" id="catalog-image-file" accept="image/jpeg,image/png,image/webp" /></label><p class="muted">建议使用清晰竖图；横图会按 3:4 居中裁切，不会拉伸变形。点击「保存产品」后自动上传并替换官网图片。</p></div>
       </div>
-      <div class="sales-col-span catalog-assets hidden" id="catalog-assets">${assets.length ? assets.map((asset) => `<button type="button" class="catalog-asset" data-image="${esc(asset.url)}" title="${esc(asset.name)}"><img src="${esc(asset.url)}" alt="${esc(asset.name)}" loading="lazy" /><span>${esc(asset.name)}</span></button>`).join('') : '<span class="muted">素材库暂无图片</span>'}</div>
       ${area('中文规格', '中文规格', p.spec.zh)}
       ${area('英文规格', '英文规格', p.spec.en)}
       ${area('中文配料', '中文配料', p.ing.zh)}
@@ -4145,27 +4139,31 @@ async function openCatalogProductForm(c, product, catalog) {
     </form>
     <div class="form-actions"><button class="btn btn-primary" id="catalog-prod-save">保存产品</button><button class="btn btn-ghost" id="catalog-prod-cancel">取消</button></div><div id="catalog-prod-err" class="err"></div>`;
   const form = document.getElementById('catalog-prod-form');
-  const imageInput = document.getElementById('catalog-image-input');
+  const fileInput = document.getElementById('catalog-image-file');
   const preview = document.getElementById('catalog-image-preview');
   const empty = document.getElementById('catalog-image-empty');
-  function updatePreview() {
-    const value = imageInput.value.trim();
-    preview.classList.toggle('hidden', !value);
-    empty.classList.toggle('hidden', !!value);
-    if (value) preview.src = value;
-  }
-  imageInput.onchange = updatePreview;
-  document.getElementById('catalog-assets-toggle').onclick = () => document.getElementById('catalog-assets').classList.toggle('hidden');
-  host.querySelectorAll('[data-image]').forEach((button) => {
-    button.onclick = () => {
-      imageInput.value = button.dataset.image;
-      updatePreview();
-      host.querySelectorAll('[data-image]').forEach((item) => item.classList.toggle('selected', item === button));
-    };
-  });
-  document.getElementById('catalog-prod-cancel').onclick = () => card.classList.add('hidden');
+  let previewUrl = '';
+  fileInput.onchange = () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = ''; }
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      fileInput.value = '';
+      toast('产品图片不能超过 5MB', true);
+      return;
+    }
+    previewUrl = URL.createObjectURL(file);
+    preview.src = previewUrl;
+    preview.classList.remove('hidden');
+    empty.classList.add('hidden');
+  };
+  document.getElementById('catalog-prod-cancel').onclick = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    card.classList.add('hidden');
+  };
   document.getElementById('catalog-prod-save').onclick = async () => {
     const body = Object.fromEntries(new FormData(form).entries());
+    delete body['主图'];
     body['排序'] = Number(body['排序']) || 0;
     body['应用方向'] = catalogAppsFromText(body['应用方向']);
     const err = document.getElementById('catalog-prod-err');
@@ -4173,13 +4171,38 @@ async function openCatalogProductForm(c, product, catalog) {
     const button = document.getElementById('catalog-prod-save');
     button.disabled = true; err.textContent = '';
     try {
-      await api(product ? `/api/admin/catalog/products/${product.id}` : '/api/admin/catalog/products', { method: product ? 'PUT' : 'POST', body });
-      toast('产品已保存，官网目录已更新');
+      const saved = await api(product ? `/api/admin/catalog/products/${product.id}` : '/api/admin/catalog/products', { method: product ? 'PUT' : 'POST', body });
+      const file = fileInput.files && fileInput.files[0];
+      if (file) {
+        const targetId = product ? product.id : saved.id;
+        await uploadCatalogImage(targetId, file);
+        toast('产品已保存，图片已上传');
+      } else {
+        toast('产品已保存，官网目录已更新');
+      }
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      invalidateApiCache();
       card.classList.add('hidden');
       renderCatalogProducts(c);
     } catch (e) { err.textContent = e.message; button.disabled = false; }
   };
   if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 产品图片本地上传：直接发送文件字节流（不带 JSON 包装），服务端校验后存入飞书附件
+async function uploadCatalogImage(productId, file) {
+  let res;
+  try {
+    res = await fetch(`/api/admin/catalog/products/${productId}/image?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream', Authorization: 'Bearer ' + state.token },
+      body: file,
+    });
+  } catch (e) { throw new Error('图片上传失败：网络异常'); }
+  if (res.status === 401) { logout(); throw new Error('登录已过期，请重新登录'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '图片上传失败');
+  return data;
 }
 
 async function renderCatalogSeries(c) {

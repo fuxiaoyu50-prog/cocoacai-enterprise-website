@@ -554,7 +554,7 @@ const localized = (obj) => String((obj && (obj[currentLang] || obj.zh || obj.en)
 const safeColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
 const safeImage = (value) => {
   const src = String(value || '');
-  return /^(?:\/?assets\/|https:\/\/)[^<>"']+$/i.test(src) ? src : '';
+  return /^(?:\/?assets\/|\/api\/public\/product-image\/|https:\/\/)[^<>"']+$/i.test(src) ? src : '';
 };
 
 /* ---------------- 渲染产品 ---------------- */

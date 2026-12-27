@@ -1,5 +1,6 @@
 'use strict';
 const lark = require('./lark');
+const security = require('./security');
 const { hashPassword, verifyPassword } = require('./auth');
 const smtp = require('./smtp');
 const wx = require('./wx');
@@ -3689,7 +3690,7 @@ async function adminUpdateShopCustomer(actor, id, body) {
 // ---------- 官网产品中心（系列 / 产品） ----------
 const WEBSITE_PRODUCT_FIELDS = [
   ['产品编码', 1], ['系列编码', 1], ['中文名称', 1], ['英文名称', 1], ['中文标签', 1], ['英文标签', 1],
-  ['中文储运', 1], ['英文储运', 1], ['主图', 1], ['主色', 1], ['辅色', 1],
+  ['中文储运', 1], ['英文储运', 1], ['主图', 1], ['图片文件', 1], ['图片附件', 17], ['主色', 1], ['辅色', 1],
   ['中文规格', 1], ['英文规格', 1], ['中文配料', 1], ['英文配料', 1], ['中文贮存', 1], ['英文贮存', 1],
   ['中文观感', 1], ['英文观感', 1], ['中文风味', 1], ['英文风味', 1], ['应用方向', 1],
   ['排序', 2], ['上架状态', 1], ['创建时间', 1], ['更新时间', 1],
@@ -3722,6 +3723,7 @@ function normalizeCatalogImage(value) {
   return `/${rel}`;
 }
 function parseCatalogApps(value) {
+  if (value === undefined || value === null) return [];
   let list = value;
   if (typeof value === 'string') {
     const text = value.trim();
@@ -3792,8 +3794,13 @@ function websiteSeriesFields(body) {
   if (body['上架状态'] !== undefined) fields['上架状态'] = normalizeCatalogStatus(body['上架状态']);
   return fields;
 }
+function websiteProductImageUrl(recordId, token) {
+  const v = String(token || '').slice(-8).replace(/[^a-zA-Z0-9]/g, '');
+  return `/api/public/product-image/${encodeURIComponent(recordId)}${v ? `?v=${v}` : ''}`;
+}
 function websiteProductOfRow(row) {
   const f = row.fields || {};
+  const imageToken = String(f['图片文件'] || '');
   return {
     id: row.record_id,
     code: String(f['产品编码'] || ''),
@@ -3808,7 +3815,7 @@ function websiteProductOfRow(row) {
     look: localizedField(f['中文观感'], f['英文观感']),
     flavor: localizedField(f['中文风味'], f['英文风味']),
     apps: parseCatalogApps(f['应用方向']),
-    img: String(f['主图'] || ''),
+    img: imageToken ? websiteProductImageUrl(row.record_id, imageToken) : String(f['主图'] || ''),
     sort: Number(f['排序']) || 0,
     status: String(f['上架状态'] || '上架'),
     updatedAt: String(f['更新时间'] || ''),
@@ -3893,6 +3900,82 @@ function ensureWebsiteTable(key) {
 }
 async function ensureWebsiteTables() {
   await Promise.all(Object.keys(WEBSITE_TABLE_META).map(ensureWebsiteTable));
+}
+// ---------- 官网产品图片：本地上传，存飞书附件后由公开只读地址访问 ----------
+// 说明：产品图片是公开营销素材，不走 T4 敏感附件开关（UPLOADS_ENABLED）；
+// 但仍强制 JPG / PNG / WebP、5MB 上限与真实文件签名校验，并由上传并发闸门兜住内存峰值。
+const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const PRODUCT_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
+function assertProductImage(fileName, contentType, buf) {
+  const name = String(fileName || '');
+  const ext = (name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+  if (!PRODUCT_IMAGE_EXTS.includes(ext)) throw new Error('产品图片仅支持 JPG / PNG / WebP');
+  if (!buf || !buf.length) throw new Error('请选择要上传的图片文件');
+  if (buf.length > PRODUCT_IMAGE_MAX_BYTES) throw new Error('产品图片不能超过 5MB');
+  security.assertUpload(name, contentType, buf.length, buf);
+  if (security.sniffType(buf) === 'pdf') throw new Error('产品图片仅支持 JPG / PNG / WebP');
+}
+const websiteImageFieldPromises = {};
+function ensureWebsiteProductImageFields() {
+  if (!websiteImageFieldPromises.img) {
+    websiteImageFieldPromises.img = (async () => {
+      await ensureWebsiteTable('website_products');
+      const existing = new Set(await lark.listFields(TABLES.website_products));
+      if (!existing.has('图片文件')) await lark.createField(TABLES.website_products, '图片文件', 1);
+      if (!existing.has('图片附件')) await lark.createField(TABLES.website_products, '图片附件', 17);
+    })().catch((error) => {
+      websiteImageFieldPromises.img = null;
+      throw new Error(`产品图片字段初始化失败：${error.message}`);
+    });
+  }
+  return websiteImageFieldPromises.img;
+}
+async function saveWebsiteProductImage(actor, id, fileName, contentType, buf) {
+  assertProductImage(fileName, contentType, buf);
+  await ensureWebsiteProductImageFields();
+  const rec = await lark.getRecord(TABLES.website_products, id);
+  if (!rec) throw new Error('产品不存在');
+  const mime = security.sniffType(buf) === 'png' ? 'image/png'
+    : security.sniffType(buf) === 'webp' ? 'image/webp' : 'image/jpeg';
+  const token = await lark.uploadMedia(fileName, buf, mime);
+  const img = websiteProductImageUrl(id, token);
+  await lark.updateRecord(TABLES.website_products, id, {
+    图片文件: token,
+    图片附件: [{ file_token: token }],
+    主图: img,
+    更新时间: nowISO(),
+  });
+  await audit(actor.username, 'website_product_image', String(rec.fields['中文名称'] || id), fileName);
+  return { ok: true, img };
+}
+// 公开图片读取：按记录 ID 取附件 token（短缓存），字节流按 token 缓存，避免每次回源飞书
+const productImageIdCache = new Map();
+const productImageCache = new Map();
+const PRODUCT_IMAGE_CACHE_MAX = 80;
+async function readWebsiteProductImage(id) {
+  const key = String(id || '');
+  if (!key) return null;
+  const idHit = productImageIdCache.get(key);
+  let token = idHit && Date.now() - idHit.at < 60000 ? idHit.token : '';
+  if (!token) {
+    const rec = await lark.getRecord(TABLES.website_products, key);
+    if (!rec) return null;
+    token = String(rec.fields['图片文件'] || '');
+    if (!token) return null;
+    productImageIdCache.set(key, { token, at: Date.now() });
+  }
+  const hit = productImageCache.get(token);
+  if (hit && Date.now() - hit.at < 3600000) return hit;
+  const buf = await lark.downloadMedia(token);
+  const type = security.sniffType(buf);
+  const mime = type === 'png' ? 'image/png' : type === 'webp' ? 'image/webp' : type === 'jpg' ? 'image/jpeg' : '';
+  if (!mime) throw new Error('产品图片格式无法识别');
+  const entry = { buf, type: mime, at: Date.now() };
+  productImageCache.set(token, entry);
+  if (productImageCache.size > PRODUCT_IMAGE_CACHE_MAX) {
+    productImageCache.delete(productImageCache.keys().next().value);
+  }
+  return entry;
 }
 function sortCatalogSeries(list) {
   return list.slice().sort((a, b) => (a.sort - b.sort) || String(a.name.zh).localeCompare(String(b.name.zh), 'zh'));
@@ -4075,6 +4158,11 @@ module.exports = {
   // 官网产品中心
   websiteProductFields,
   websiteSeriesFields,
+  websiteProductOfRow,
+  assertProductImage,
+  saveWebsiteProductImage,
+  readWebsiteProductImage,
+  PRODUCT_IMAGE_MAX_BYTES,
   publicWebsiteCatalog,
   adminListWebsiteCatalog,
   listPublicWebsiteCatalog,

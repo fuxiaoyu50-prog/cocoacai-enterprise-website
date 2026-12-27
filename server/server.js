@@ -350,6 +350,27 @@ route('GET', '/api/public/catalog', h(async (req, res) => {
   send(res, 200, await data.listPublicWebsiteCatalog(), { 'Cache-Control': 'public, max-age=30' });
 }));
 
+// 官网产品图片：后台本地上传后由这里公开只读输出（带浏览器长缓存）
+route('GET', '/api/public/product-image/:id', h(async (req, res, id) => {
+  if (!(await publicLimiter.hit(`pimg:${clientIp(req)}`, 900, 60000)).allowed) {
+    return send(res, 429, { error: '请求过于频繁，请稍后再试' });
+  }
+  const image = await data.readWebsiteProductImage(id);
+  if (!image) return send(res, 404, { error: '图片不存在' });
+  const etag = `"${image.buf.length.toString(16)}-${String(id).slice(-6)}"`;
+  if (String(req.headers['if-none-match'] || '') === etag) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=86400' });
+    return res.end();
+  }
+  res.writeHead(200, {
+    'Content-Type': image.type,
+    'Content-Length': image.buf.length,
+    'Cache-Control': 'public, max-age=86400',
+    ETag: etag,
+  });
+  res.end(image.buf);
+}));
+
 route('GET', '/api/public/products', h(async (req, res) => {
   if (!(await publicLimiter.hit(`prod:${clientIp(req)}`, 60, 60000)).allowed) {
     return send(res, 429, { error: '请求过于频繁，请稍后再试' });
@@ -541,23 +562,10 @@ route('POST', '/api/shop/orders/:id/cancel', h(async (req, res, id) => {
 }));
 
 // ---------- 官网产品中心（后台管理，需 product_edit 权限） ----------
-async function listProductAssets() {
-  const dir = path.join(PUBLIC_DIR, 'assets', 'products');
-  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile() && /\.(?:jpe?g|png|webp)$/i.test(entry.name))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-    .map((entry) => ({ url: `/assets/products/${entry.name}`, name: entry.name.replace(/\.[^.]+$/, '') }));
-}
 route('GET', '/api/admin/catalog', h(async (req, res) => {
   const user = await requirePerm(req, res, 'product_edit');
   if (!user) return;
   send(res, 200, await data.adminListWebsiteCatalog());
-}));
-route('GET', '/api/admin/catalog/assets', h(async (req, res) => {
-  const user = await requirePerm(req, res, 'product_edit');
-  if (!user) return;
-  send(res, 200, await listProductAssets());
 }));
 route('POST', '/api/admin/catalog/products', h(async (req, res) => {
   const user = await requirePerm(req, res, 'product_edit');
@@ -573,6 +581,19 @@ route('DELETE', '/api/admin/catalog/products/:id', h(async (req, res, id) => {
   const user = await requirePerm(req, res, 'product_edit');
   if (!user) return;
   send(res, 200, await data.adminDeleteWebsiteProduct(user, id));
+}));
+route('POST', '/api/admin/catalog/products/:id/image', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'product_edit');
+  if (!user) return;
+  if (!uploadGate.tryEnter()) return send(res, 503, { error: '当前上传任务较多，请稍后重试' });
+  try {
+    const u = new URL(req.url, 'http://localhost');
+    const fileName = u.searchParams.get('name') || 'product.jpg';
+    const buf = await security.readUpload(req, { fileName, limit: data.PRODUCT_IMAGE_MAX_BYTES });
+    send(res, 200, await data.saveWebsiteProductImage(user, id, fileName, req.headers['content-type'] || '', buf));
+  } finally {
+    uploadGate.leave();
+  }
 }));
 route('POST', '/api/admin/catalog/series', h(async (req, res) => {
   const user = await requirePerm(req, res, 'product_edit');

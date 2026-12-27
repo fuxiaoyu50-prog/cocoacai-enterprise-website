@@ -415,7 +415,7 @@ a.mini:hover { background: #f0fdfa; border-color: #0f766e; text-decoration: none
 .chip-empty { font-size: 12px; color: #9ca3af; padding: 2px 4px; white-space: nowrap; }
 .chip-slider-label { font-size: 12px; margin: 2px 0 0; }
 
-/* 官网产品中心：双语编辑、竖图预览与既有素材选择 */
+/* 官网产品中心：双语编辑、本地上传图片与 3:4 竖图预览 */
 .catalog-help { margin: -2px 0 16px; padding: 10px 12px; border-left: 3px solid #14b8a6; background: #f0fdfa; color: #0f766e; font-size: 12px; line-height: 1.7; }
 .catalog-filters { margin-top: 14px; }
 .catalog-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -433,17 +433,12 @@ a.mini:hover { background: #f0fdfa; border-color: #0f766e; text-decoration: none
 .catalog-image-empty { align-items: center; justify-content: center; color: #94a3b8; font-size: 12px; line-height: 1.7; text-align: center; }
 .catalog-image-controls label { display: flex; flex-direction: column; margin-bottom: 10px; color: #374151; font-size: 13px; }
 .catalog-image-controls input { width: 100%; }
+.catalog-image-controls input[type="file"] { padding: 7px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #fff; font-size: 12px; cursor: pointer; }
+.catalog-image-controls input[type="file"]::file-selector-button { margin-right: 10px; padding: 6px 12px; border: none; border-radius: 6px; background: #0f766e; color: #fff; font-size: 12px; cursor: pointer; }
 .catalog-image-controls .muted { margin: 10px 0 0; line-height: 1.7; }
-.catalog-assets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-height: 380px; padding: 12px; overflow-y: auto; border: 1px solid #dbe2ea; border-radius: 10px; background: #f8fafc; }
-.catalog-asset { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 2px solid transparent; border-radius: 8px; background: #fff; color: #475569; cursor: pointer; font-size: 11px; }
-.catalog-asset:hover, .catalog-asset.selected { border-color: #0f766e; }
-.catalog-asset:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
-.catalog-asset img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 5px; background: #e2e8f0; }
-.catalog-asset span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) {
   .catalog-form { grid-template-columns: 1fr; }
   .catalog-image-editor { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 12px; }
   .catalog-image-preview { width: 90px; height: 120px; }
-  .catalog-assets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; padding: 8px; }
   .grid-head .muted { display: block; margin: 5px 0 0; }
 }

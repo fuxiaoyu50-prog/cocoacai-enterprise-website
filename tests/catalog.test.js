@@ -79,6 +79,50 @@ test('产品中心权限：管理员默认拥有，显式权限可独立授予�
   assert.strictEqual(data.getPerms({ fields: { 角色: 'bonded', 权限: '' } }).includes('product_edit'), false);
 });
 
+test('产品图片本地上传：仅接受真实 JPG/PNG/WebP 且不超过 5MB', () => {
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(64, 1)]);
+  assert.doesNotThrow(() => data.assertProductImage('pulp.jpg', 'image/jpeg', jpg));
+  assert.doesNotThrow(() => data.assertProductImage('pulp.png', 'image/png', png));
+  assert.throws(() => data.assertProductImage('pulp.pdf', 'application/pdf', pdf), /仅支持 JPG/);
+  assert.throws(() => data.assertProductImage('pulp.gif', 'image/gif', jpg), /仅支持 JPG/);
+  assert.throws(() => data.assertProductImage('fake.jpg', 'image/jpeg', pdf), /不一致/);
+  assert.throws(() => data.assertProductImage('pulp.jpg', 'image/jpeg', Buffer.alloc(0)), /请选择/);
+  const big = Buffer.concat([jpg, Buffer.alloc(5 * 1024 * 1024, 1)]);
+  assert.throws(() => data.assertProductImage('pulp.jpg', 'image/jpeg', big), /5MB/);
+});
+
+test('产品图片优先使用本地上传结果，未上传时沿用静态图片', () => {
+  const uploaded = data.websiteProductOfRow({
+    record_id: 'rec123', fields: { 中文名称: '巴西莓冻干粉', 图片文件: 'tok12345678', 主图: '/assets/products/freeze-dried.jpg', 上架状态: '上架', 系列编码: 'powder', 排序: 10 },
+  });
+  assert.strictEqual(uploaded.img, '/api/public/product-image/rec123?v=12345678');
+  const fallback = data.websiteProductOfRow({ record_id: 'rec456', fields: { 中文名称: '旧图', 主图: '/assets/products/pulp-14.jpg' } });
+  assert.strictEqual(fallback.img, '/assets/products/pulp-14.jpg');
+  assert.strictEqual(data.websiteProductOfRow({ record_id: 'rec789', fields: {} }).img, '');
+});
+
+test('系列删除保护：仍有产品的系列不允许删除', async () => {
+  const tableBackup = { ...data.TABLES };
+  const originals = { getRecord: lark.getRecord, deleteRecord: lark.deleteRecord };
+  let deleted = false;
+  data.TABLES.website_series = 'test-series';
+  data.TABLES.website_products = 'test-products';
+  lark.getRecord = async () => ({ record_id: 's1', fields: { 系列编码: 'raw', 中文名称: '工业端原料系列' } });
+  lark.deleteRecord = async () => { deleted = true; };
+  const origList = lark.listRecords;
+  lark.listRecords = async () => [{ record_id: 'p1', fields: { 系列编码: 'raw' } }];
+  try {
+    await assert.rejects(() => data.adminDeleteWebsiteSeries({ username: 'tester' }, 's1'), /仍有产品/);
+    assert.strictEqual(deleted, false, '有产品时不得删除系列');
+  } finally {
+    Object.assign(data.TABLES, tableBackup);
+    Object.assign(lark, originals);
+    lark.listRecords = origList;
+  }
+});
+
 test('产品更新：仅切换上下架即可保存，不要求重复提交完整资料', async () => {
   const tableBackup = { ...data.TABLES };
   const originals = {
