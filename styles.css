@@ -430,7 +430,7 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
 
 .catalog-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
@@ -446,7 +446,8 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
 .p-card:hover { background: #FCFAF6; }
 
 .p-swatch {
-  height: 186px;
+  height: auto;
+  aspect-ratio: 3 / 4;
   position: relative;
   display: flex;
   align-items: flex-start;
