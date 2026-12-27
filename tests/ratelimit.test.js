@@ -122,6 +122,44 @@ test('固定窗口限流：全部 key 达阈值时新 key 被拒绝且容量不�
   assert.ok(lim.size() <= 3);
 });
 
+test('异常输入：空串、超长、undefined、null key 不抛异常且容量不越界', async () => {
+  const now = fakeClock();
+  const fl = createFailureLimiter({ maxFailures: 1, windowMs: 1000, lockMs: 60000, maxKeys: 5, now });
+  const fw = createFixedWindowLimiter({ maxKeys: 5, now });
+  const weird = ['', 'x'.repeat(10000), undefined, null, ' ', '\n\t'];
+  for (const key of weird) {
+    await fl.check(key);
+    await fl.fail(key);
+    await fw.hit(key, 1, 60000);
+  }
+  assert.ok(fl.size() <= 5, `失败限流容量越界：${fl.size()}`);
+  assert.ok(fw.size() <= 5, `固定窗口容量越界：${fw.size()}`);
+});
+
+test('并发请求：500 个不同 key 同时写入也不能突破容量上限', async () => {
+  const now = fakeClock();
+  const fl = createFailureLimiter({ maxFailures: 99, windowMs: 1000, lockMs: 60000, maxKeys: 10, now });
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fl.fail(`c${i}`)));
+  assert.ok(fl.size() <= 10, `失败限流容量越界：${fl.size()}`);
+
+  const fw = createFixedWindowLimiter({ maxKeys: 10, now });
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fw.hit(`c${i}`, 99, 60000)));
+  assert.ok(fw.size() <= 10, `固定窗口容量越界：${fw.size()}`);
+});
+
+test('进程重启语义：内存限流状态不持久，重启后锁定丢失（必须由文档明确告知）', async () => {
+  const now = fakeClock();
+  const before = createFailureLimiter({ maxFailures: 1, windowMs: 1000, lockMs: 60000, now });
+  for (let i = 0; i < 5; i += 1) await before.fail(`u${i}`);
+  assert.strictEqual(before.size(), 5);
+  assert.strictEqual((await before.check('u0')).allowed, false, '重启前应处于锁定');
+
+  // 模拟进程重启：新实例不继承任何状态
+  const after = createFailureLimiter({ maxFailures: 1, windowMs: 1000, lockMs: 60000, now });
+  assert.strictEqual(after.size(), 0, '重启后应为空，这是当前实现的已知语义，不得描述为具备持久化');
+  assert.strictEqual((await after.check('u0')).allowed, true);
+});
+
 test('限流接口为异步（可被 Redis 实现替换）', () => {
   const lim = createFailureLimiter();
   const res = lim.check('k');

@@ -84,7 +84,15 @@ function readBody(req) {
   });
 }
 // 接收上传：并发闸门 + 首块魔术字节前置校验 + 20MB 上限（详见 security.readUpload）
+// 一期默认关闭敏感文件上传（T4）：只有显式 UPLOADS_ENABLED=1 才开放，
+// 避免在 OSS 私有 Bucket 方案验证完成前接收正式敏感文件。
+const UPLOADS_ENABLED = process.env.UPLOADS_ENABLED === '1';
 async function receiveUpload(req, fileName) {
+  if (!UPLOADS_ENABLED) {
+    const e = new Error('附件上传功能暂未开放');
+    e.status = 403;
+    throw e;
+  }
   if (!uploadGate.tryEnter()) {
     const e = new Error('当前上传任务较多，请稍后重试');
     e.status = 503;
@@ -942,13 +950,39 @@ const server = http.createServer(async (req, res) => {
   serveStatic(req, res, urlPath);
 });
 
-data.seedUsers()
-  .then(() => {
-    server.listen(PORT, '0.0.0.0', () => {
-      console.log(`氧芙森林工作台服务已启动，监听 0.0.0.0:${PORT}`);
-    });
-    // 存量数据自愈：补全仓库词条，并为指向仓库但缺失下游入库的历史出库补生成入库（幂等，后台执行）
-    data.repairSourceDictAndInbounds('system').catch((e) => console.error('repair failed:', e.message));
-    data.repairSubtotals('system').catch((e) => console.error('repair subtotals failed:', e.message));
-  })
-  .catch((e) => { console.error('启动失败：', e); process.exit(1); });
+// 启动策略：先保证服务能起来（静态页面与 /api/health 可用），再完成依赖飞书的初始化。
+// 原因：初始化强依赖飞书接口，飞书不可用时若直接 process.exit(1)，systemd 会反复重启并在
+// StartLimitBurst 后彻底停服，连官网静态页都打不开。这里改为后台按退避重试初始化，
+// 初始化完成前业务接口可能返回错误，这是明确且可观测的降级，不伪装成功。
+function listen() {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`氧芙森林工作台服务已启动，监听 0.0.0.0:${PORT}`);
+  });
+}
+
+function afterSeeded() {
+  data.repairSourceDictAndInbounds('system').catch((e) => console.error('repair failed:', e.message));
+  data.repairSubtotals('system').catch((e) => console.error('repair subtotals failed:', e.message));
+}
+
+function bootstrap() {
+  return data.seedUsers().then(afterSeeded);
+}
+
+bootstrap()
+  .then(() => listen())
+  .catch((e) => {
+    console.error('初始化失败（飞书接口不可用），服务仍将启动并提供静态页面与健康检查：', e.message);
+    listen();
+    let delay = 30000;
+    const retry = () => {
+      bootstrap().then(() => {
+        console.log('初始化重试成功，业务接口恢复可用');
+      }).catch((err) => {
+        console.error(`初始化重试失败，${Math.round(delay / 1000)}s 后继续：`, err.message);
+        setTimeout(retry, delay).unref();
+        delay = Math.min(delay * 2, 10 * 60 * 1000);
+      });
+    };
+    setTimeout(retry, delay).unref();
+  });

@@ -16,7 +16,8 @@ Wants=network-online.target
 Type=simple
 User=cocoacai
 Group=cocoacai
-WorkingDirectory=/opt/cocoacai
+# 由 ops/deploy/03-deploy.sh 维护：releases/<时间戳> + current 软链，回滚只切软链
+WorkingDirectory=/srv/cocoacai/current
 
 # 运行参数固化：堆上限 / 线程池 / 上传并发闸门
 Environment=NODE_ENV=production
