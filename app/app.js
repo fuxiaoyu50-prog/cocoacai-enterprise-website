@@ -62,12 +62,15 @@ function normBatchVal(v) {
   return /^(无|-|—|–|\/|\\|无批次|暂无)$/.test(s) ? '' : s;
 }
 // 批次精确键：仓库(补充仓) + 货柜号 + 产品名称 + 批次号（与后端 batchExactKey 一致）
+// 批次精确键：仓库(补充仓) + 货柜号 + 产品名称 + 批次号 + 供应商（与后端一致）
+// 不同供应商的同名产品视为不同产品：供应商不同 → 批次键不同 → 剩余数量各自独立
 function outBatchKey(f, withWarehouse) {
   const parts = [];
   if (withWarehouse) parts.push(normBatchVal(f['仓库']));
   parts.push(normBatchVal(f['货柜号']));
   parts.push(String(f['产品名称'] || '').trim());
   parts.push(normBatchVal(f['批次号']));
+  parts.push(String(f['供应商'] || '').trim());
   return parts.join('||');
 }
 // 产品包装列表：优先精确产品名，其次前缀匹配（巴西莓浆 ↔ 巴西莓浆14%）
@@ -90,9 +93,6 @@ function isWarehouseLike(v) {
 function remainKgOfRow(f, ctx) {
   if (!ctx) return 0;
   const bk = outBatchKey(f, ctx.withWarehouse);
-  // 不同供应商的同名产品分开计算：优先用「批次键 + 供应商」的剩余量，取不到再退回整批
-  const supKey = `${bk}||${String(f['供应商'] || '').trim()}`;
-  if (ctx.bySupplier && ctx.bySupplier[supKey] != null) return ctx.bySupplier[supKey];
   if (ctx.byBatch[bk] != null) return ctx.byBatch[bk];
   const loose = `${normBatchVal(f['仓库'])}||${normBatchVal(f['货柜号'])}||${normBatchVal(f['批次号'])}`;
   const hit = ctx.byLoose[loose];
@@ -1154,15 +1154,13 @@ async function renderTableModule(c, cfg) {
   const withWarehouse = cfg.fields.some((f) => f.key === '仓库');
   let remainCtx = null;
   if (stockUrl) {
-    remainCtx = { byBatch: {}, bySupplier: {}, byLoose: {}, withWarehouse };
+    remainCtx = { byBatch: {}, byLoose: {}, withWarehouse };
     const srows = stockRes.status === 'fulfilled' && Array.isArray(stockRes.value) ? stockRes.value : [];
     srows.forEach((s) => {
       const f = (s && s.fields) || {};
       const bk = s.batchKey || outBatchKey(f, withWarehouse);
       const kg = round3kg(Number(s.batchKg) || specQty(f['产品规格'], s.qty));
       remainCtx.byBatch[bk] = round3kg((remainCtx.byBatch[bk] || 0) + kg);
-      const supKey = s.supplierKey || `${bk}||${String(f['供应商'] || '').trim()}`;
-      remainCtx.bySupplier[supKey] = round3kg((remainCtx.bySupplier[supKey] || 0) + kg);
       const loose = `${normBatchVal(f['仓库'])}||${normBatchVal(f['货柜号'])}||${normBatchVal(f['批次号'])}`;
       if (!remainCtx.byLoose[loose]) remainCtx.byLoose[loose] = { kg: 0, keys: new Set() };
       remainCtx.byLoose[loose].kg = round3kg(remainCtx.byLoose[loose].kg + kg);
@@ -2026,8 +2024,8 @@ function renderList(cfg, rows, remainCtx) {
   for (const f of cfg.fields) if (!f.hideInList) html += `<th${f.type === 'number' || f.type === 'calc' ? ' class="num"' : ''}>${f.label}</th>`;
   if (remainCtx) html += '<th class="num">剩余数量</th>';
   html += '<th>操作</th></tr></thead><tbody>';
-  // 剩余数量按「批次 + 供应商 + 该行单包装kg」分组：同批次不同包装（袋/包）分别换算显示，不同供应商不合并
-  const remainRowKey = (rr) => `${outBatchKey(rr.fields, remainCtx.withWarehouse)}||${String(round3kg(specKgPerUnit(rr.fields['产品规格'])))}||${String(rr.fields['供应商'] || '').trim()}`;
+  // 剩余数量按「批次 + 该行单包装kg」分组：批次键已含供应商，同批次不同包装（袋/包）分别换算显示，不同供应商不合并
+  const remainRowKey = (rr) => `${outBatchKey(rr.fields, remainCtx.withWarehouse)}||${String(round3kg(specKgPerUnit(rr.fields['产品规格'])))}`;
   dataRows.forEach((r, idx) => {
     html += '<tr>';
     for (const f of cfg.fields) {

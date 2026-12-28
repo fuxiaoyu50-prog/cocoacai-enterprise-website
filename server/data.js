@@ -2370,13 +2370,15 @@ function specKgKey(f) {
   const kg = round3(specKgPerUnit(f && f['产品规格']));
   return kg > 0 ? String(kg) : `raw:${String((f && f['产品规格']) || '').trim()}`;
 }
-// 批次精确键：仓库(补充仓) + 货柜号 + 产品名称 + 批次号
+// 批次精确键：仓库(补充仓) + 货柜号 + 产品名称 + 批次号 + 供应商
+// 规格：不同供应商生产的同名产品视为不同产品，供应商参与批次键 → 库存/扣减/统计各自独立，不互相通用
 function batchExactKey(f, withWarehouse) {
   const parts = [];
   if (withWarehouse) parts.push(normBatchText(f['仓库']));
   parts.push(normBatchText(f['货柜号']));
   parts.push(String(f['产品名称'] || '').trim());
   parts.push(normBatchText(f['批次号']));
+  parts.push(String(f['供应商'] || '').trim());
   return parts.join('||');
 }
 // 批次模糊键（产品名称写法不同时兜底关联，如「巴西莓浆」vs「巴西莓浆14%」）：仓库 + 货柜号 + 批次号 + 单包装 kg
@@ -2667,9 +2669,24 @@ async function assertOutboundStock(key, list, excludeOutId) {
   }
   const used = new Map();
   const locName = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : '';
+  // 产品 → 该仓库现存库存里的供应商集合（不同供应商的同名产品视为不同产品，出库必须指明供应商）
+  const supByProduct = new Map();
+  for (const x of stock) {
+    const p = String((x.fields || {})['产品名称'] || '').trim();
+    if (!p) continue;
+    const sup = String((x.fields || {})['供应商'] || '').trim();
+    if (!supByProduct.has(p)) supByProduct.set(p, new Set());
+    supByProduct.get(p).add(sup);
+  }
   for (const f of list) {
     const qty = Number(f['发货数量']) || 0;
     if (!(qty > 0)) throw new Error(`「${f['产品名称'] || ''}」发货数量必须大于 0`);
+    const product = String(f['产品名称'] || '').trim();
+    const sups = supByProduct.get(product);
+    if (!String(f['供应商'] || '').trim() && sups && sups.size > 1) {
+      const names = Array.from(sups).map((s) => s || '未填供应商');
+      throw new Error(`「${product}」在${withWarehouse ? `「${String(f['仓库'] || '')}」` : locName}有多个供应商（${names.join('、')}），请在「供应商」栏选择对应供应商后再提交`);
+    }
     const needKg = calcSubtotal(f['产品规格'], qty);
     if (needKg <= 0) {
       throw new Error(`「${f['产品名称'] || ''}」的产品规格「${f['产品规格'] || ''}」无法换算重量，请填写正确的规格（如 170kg/桶、950g/瓶）`);
