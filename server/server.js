@@ -625,6 +625,38 @@ route('DELETE', '/api/crm/followups/:id', h(async (req, res, id) => {
   if (!user) return;
   send(res, 200, await data.deleteCrmFollowup(user, id));
 }));
+// 项目商机与阶段推进
+route('GET', '/api/crm/projects', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.listCrmProjects());
+}));
+route('POST', '/api/crm/projects', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmProject(user, '', await readBody(req)));
+}));
+route('PUT', '/api/crm/projects/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmProject(user, id, await readBody(req)));
+}));
+route('POST', '/api/crm/projects/:id/stage', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  const body = await readBody(req);
+  const direction = String((body && body.direction) || 'next').toLowerCase();
+  if (direction !== 'next' && direction !== 'prev') {
+    send(res, 400, { error: 'direction 只能是 next 或 prev' });
+    return;
+  }
+  send(res, 200, await data.advanceCrmProject(user, id, direction));
+}));
+route('DELETE', '/api/crm/projects/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.deleteCrmProject(user, id));
+}));
 
 // ---------- 官网产品中心（后台管理，需 product_edit 权限） ----------
 route('GET', '/api/admin/catalog', h(async (req, res) => {

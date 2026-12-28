@@ -4360,9 +4360,122 @@ async function deleteCrmFollowup(actor, recordId) {
   await audit(actor.username, 'crm_followup_delete', String(recordId), '');
   return { ok: true };
 }
+// ---------- 项目商机与阶段推进 ----------
+// 一个客户可挂多个项目；阶段固定七档，推进/退回只改当前阶段并记录阶段变更时间，历史留在操作审计里。
+const CRM_PROJECT_STAGES = ['初次接触', '需求确认', '报价中', '打样中', '谈判中', '已成交', '已搁置'];
+const CRM_PROJECT_CURRENCIES = ['CNY', 'USD', 'EUR'];
+const CRM_PROJECT_FIELDS = [
+  ['项目名称', 1], ['客户名称', 1], ['阶段', 1], ['预计金额', 2], ['币种', 1],
+  ['预计成交日期', 1], ['负责人', 1], ['备注', 1], ['阶段变更时间', 1], ['创建时间', 1], ['更新时间', 1],
+];
+function ensureCrmProjectTable() { return ensureCrmTable('crm_projects', '项目商机', CRM_PROJECT_FIELDS); }
+// 项目字段校验与归一（纯函数，便于单测）
+function normalizeCrmProject(input) {
+  const f = input || {};
+  const name = String(f['项目名称'] || '').trim();
+  if (!name) throw new Error('请填写项目名称');
+  if (name.length > 80) throw new Error('项目名称不能超过 80 个字');
+  const customer = String(f['客户名称'] || '').trim();
+  if (!customer) throw new Error('请选择所属客户');
+  const stage = String(f['阶段'] || '').trim() || '初次接触';
+  if (!CRM_PROJECT_STAGES.includes(stage)) throw new Error(`阶段只能选择：${CRM_PROJECT_STAGES.join(' / ')}`);
+  const currency = String(f['币种'] || '').trim().toUpperCase() || 'CNY';
+  if (!CRM_PROJECT_CURRENCIES.includes(currency)) throw new Error(`币种只能选择：${CRM_PROJECT_CURRENCIES.join(' / ')}`);
+  const rawAmount = f['预计金额'];
+  let amount = 0;
+  if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '') {
+    const cleaned = String(rawAmount).trim().replace(/[^\d.\-]/g, '');
+    if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) throw new Error('预计金额必须是数字');
+    amount = Number(cleaned);
+    if (!Number.isFinite(amount)) throw new Error('预计金额必须是数字');
+    if (amount < 0) throw new Error('预计金额不能为负数');
+    if (amount > 1000000000) throw new Error('预计金额过大');
+    amount = Math.round(amount * 100) / 100;
+  }
+  const date = String(f['预计成交日期'] || '').trim();
+  if (date && !isDateStr(date)) throw new Error('预计成交日期格式应为 YYYY-MM-DD');
+  return {
+    项目名称: name,
+    客户名称: customer,
+    阶段: stage,
+    预计金额: amount,
+    币种: currency,
+    预计成交日期: date,
+    负责人: String(f['负责人'] || '').trim().slice(0, 40),
+    备注: String(f['备注'] || '').trim().slice(0, 500),
+  };
+}
+async function listCrmProjects() {
+  await ensureCrmProjectTable();
+  const rows = await lark.listRecords(TABLES.crm_projects);
+  return rows.map((r) => ({
+    id: r.record_id,
+    name: String(r.fields['项目名称'] || '').trim(),
+    customer: String(r.fields['客户名称'] || '').trim(),
+    stage: String(r.fields['阶段'] || '初次接触'),
+    amount: Number(r.fields['预计金额']) || 0,
+    currency: String(r.fields['币种'] || 'CNY'),
+    expectDate: String(r.fields['预计成交日期'] || '').slice(0, 10),
+    owner: String(r.fields['负责人'] || ''),
+    note: String(r.fields['备注'] || ''),
+    stageAt: String(r.fields['阶段变更时间'] || ''),
+    createdAt: String(r.fields['创建时间'] || ''),
+    updatedAt: String(r.fields['更新时间'] || ''),
+  })).filter((x) => x.name);
+}
+async function saveCrmProject(actor, recordId, input) {
+  const fields = normalizeCrmProject(input);
+  await ensureCrmCustomerTable();
+  await ensureCrmProjectTable();
+  const customers = await lark.listRecords(TABLES.crm_customers);
+  if (!customers.some((r) => String(r.fields['客户名称'] || '').trim() === fields['客户名称'])) {
+    throw new Error(`客户「${fields['客户名称']}」不在客户档案中，请先建档`);
+  }
+  if (recordId) {
+    const rows = await lark.listRecords(TABLES.crm_projects);
+    const hit = rows.find((r) => r.record_id === recordId);
+    if (!hit) throw new Error('项目不存在');
+    const stageChanged = String(hit.fields['阶段'] || '') !== fields['阶段'];
+    const patch = { ...fields, 更新时间: nowISO() };
+    if (stageChanged) patch['阶段变更时间'] = nowISO();
+    await lark.updateRecord(TABLES.crm_projects, recordId, patch);
+    await audit(actor.username, 'crm_project_update', fields['项目名称'], stageChanged ? `阶段 ${hit.fields['阶段'] || ''} → ${fields['阶段']}` : JSON.stringify(fields));
+    return { ok: true, id: recordId, stage: fields['阶段'] };
+  }
+  const created = await lark.createRecord(TABLES.crm_projects, { ...fields, 阶段变更时间: nowISO(), 创建时间: nowISO(), 更新时间: nowISO() });
+  await audit(actor.username, 'crm_project_create', fields['项目名称'], `${fields['客户名称']} / ${fields['阶段']}`);
+  return { ok: true, id: created && created.record_id, stage: fields['阶段'] };
+}
+// 阶段推进：direction=next 前进一档，prev 退回一档；已到两端时拒绝
+async function advanceCrmProject(actor, recordId, direction) {
+  await ensureCrmProjectTable();
+  const rows = await lark.listRecords(TABLES.crm_projects);
+  const hit = rows.find((r) => r.record_id === recordId);
+  if (!hit) throw new Error('项目不存在');
+  const current = String(hit.fields['阶段'] || '初次接触');
+  const idx = CRM_PROJECT_STAGES.indexOf(current);
+  if (idx < 0) throw new Error(`当前阶段「${current}」不在可选范围内，请先编辑项目`);
+  const step = direction === 'prev' ? -1 : 1;
+  const nextIdx = idx + step;
+  if (nextIdx < 0) throw new Error(`「${current}」已是最前阶段`);
+  if (nextIdx >= CRM_PROJECT_STAGES.length) throw new Error(`「${current}」已是最后阶段`);
+  const next = CRM_PROJECT_STAGES[nextIdx];
+  await lark.updateRecord(TABLES.crm_projects, recordId, { 阶段: next, 阶段变更时间: nowISO(), 更新时间: nowISO() });
+  await audit(actor.username, 'crm_project_stage', String(hit.fields['项目名称'] || recordId), `${current} → ${next}`);
+  return { ok: true, from: current, stage: next };
+}
+async function deleteCrmProject(actor, recordId) {
+  await ensureCrmProjectTable();
+  await lark.deleteRecord(TABLES.crm_projects, recordId);
+  await audit(actor.username, 'crm_project_delete', String(recordId), '');
+  return { ok: true };
+}
+
 // 待跟进提醒：每个客户取最近一次跟进，若其下次跟进日期已到或已过则列入提醒
 async function crmSummary() {
   const [customers, follows] = await Promise.all([listCrmCustomers(), listCrmFollowups()]);
+  // 项目表读取失败不应影响客户与跟进页，这里降级为空
+  const projects = await listCrmProjects().catch(() => []);
   const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
   const latest = new Map();
   for (const r of follows) {
@@ -4388,6 +4501,13 @@ async function crmSummary() {
   const byStatus = {};
   CRM_CUSTOMER_STATUS.forEach((s) => { byStatus[s] = 0; });
   customers.forEach((x) => { if (byStatus[x.status] === undefined) byStatus[x.status] = 0; byStatus[x.status] += 1; });
+  const stageCounts = {};
+  CRM_PROJECT_STAGES.forEach((s) => { stageCounts[s] = 0; });
+  let amountCny = 0;
+  projects.forEach((p) => {
+    stageCounts[p.stage] = (stageCounts[p.stage] || 0) + 1;
+    if (p.currency === 'CNY') amountCny += p.amount;
+  });
   return {
     today,
     due,
@@ -4397,6 +4517,11 @@ async function crmSummary() {
       due: due.length,
       overdue: due.filter((d) => d.overdue).length,
       byStatus,
+    },
+    projects: {
+      total: projects.length,
+      stageCounts,
+      amountCny: Math.round(amountCny * 100) / 100,
     },
   };
 }
@@ -4496,6 +4621,14 @@ module.exports = {
   saveCrmFollowup,
   deleteCrmFollowup,
   crmSummary,
+  // 项目商机与阶段推进
+  CRM_PROJECT_STAGES,
+  CRM_PROJECT_CURRENCIES,
+  normalizeCrmProject,
+  listCrmProjects,
+  saveCrmProject,
+  advanceCrmProject,
+  deleteCrmProject,
   publicWebsiteCatalog,
   adminListWebsiteCatalog,
   listPublicWebsiteCatalog,

@@ -365,6 +365,7 @@ const NAV = [
     collapsed: false,
     items: [
       { key: 'crm_customers', label: '客户档案', permAny: ['crm_view', 'crm_edit'] },
+      { key: 'crm_projects', label: '项目商机', permAny: ['crm_view', 'crm_edit'] },
       { key: 'crm_followups', label: '跟进记录', permAny: ['crm_view', 'crm_edit'] },
     ],
   },
@@ -811,6 +812,7 @@ function renderContent() {
     case 'shop_orders': return renderShopOrders(c);
     case 'shop_customers': return renderShopCustomers(c);
     case 'crm_customers': return renderCrmCustomers(c);
+    case 'crm_projects': return renderCrmProjects(c);
     case 'crm_followups': return renderCrmFollowups(c);
     default:
       if (MODULES[state.view]) return renderTableModule(c, MODULES[state.view]);
@@ -4896,6 +4898,142 @@ function openCrmFollowForm(c, record, customers, presetCustomer) {
       if (state.view === 'crm_followups') renderCrmFollowups(c); else renderCrmCustomers(c);
     } catch (e) {
       document.getElementById('crm-follow-err').textContent = e.message; btn.disabled = false;
+    }
+  };
+  if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- 项目商机与阶段推进 ----------
+const CRM_PROJECT_STAGES = ['初次接触', '需求确认', '报价中', '打样中', '谈判中', '已成交', '已搁置'];
+const CRM_PROJECT_CURRENCIES = ['CNY', 'USD', 'EUR'];
+const CRM_CURRENCY_SYMBOL = { CNY: '¥', USD: '$', EUR: '€' };
+function crmMoney(amount, currency) {
+  const sym = CRM_CURRENCY_SYMBOL[currency] || '';
+  return sym + fmtNum(Number(amount) || 0);
+}
+function crmStageBadge(stage) {
+  const v = stage || '初次接触';
+  const cls = v === '已成交' ? 'badge' : v === '已搁置' ? 'badge-err' : 'badge-warn';
+  return `<span class="${cls}">${esc(v)}</span>`;
+}
+function crmProjectStatsHtml(rows) {
+  const counts = {};
+  CRM_PROJECT_STAGES.forEach((s) => { counts[s] = 0; });
+  let cny = 0;
+  rows.forEach((p) => {
+    counts[p.stage] = (counts[p.stage] || 0) + 1;
+    if (p.currency === 'CNY') cny += Number(p.amount) || 0;
+  });
+  const chips = CRM_PROJECT_STAGES.map((s) => `<span class="crm-stage-chip">${esc(s)}<b>${counts[s] || 0}</b></span>`).join('');
+  return `<div class="crm-stage-strip">${chips}</div>
+    <div class="muted" style="margin:8px 0 12px">共 ${rows.length} 个项目 · 人民币预计金额合计 ${crmMoney(cny, 'CNY')}（不含外币项目）</div>`;
+}
+async function renderCrmProjects(c) {
+  c.innerHTML = `<h2>项目商机</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>项目与阶段推进</b><span class="muted">阶段：初次接触 → 需求确认 → 报价中 → 打样中 → 谈判中 → 已成交；可逐档推进、退回或标记搁置</span></div>
+        <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-proj-new">＋ 新建项目</button>' : ''}</div>
+      </div>
+      <div id="crm-proj-stats"></div>
+      <div id="crm-proj-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="crm-proj-form-card"><div id="crm-proj-form-host"></div></div>`;
+  let projects = [];
+  let customers = [];
+  try {
+    const res = await Promise.all([api('/api/crm/projects'), api('/api/crm/customers')]);
+    projects = res[0] || [];
+    customers = res[1] || [];
+  } catch (e) {
+    document.getElementById('crm-proj-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  document.getElementById('crm-proj-stats').innerHTML = crmProjectStatsHtml(projects);
+  const host = document.getElementById('crm-proj-host');
+  if (!customers.length) {
+    host.innerHTML = '<div class="empty">还没有客户档案，请先在「客户档案」建档后再创建项目</div>';
+    return;
+  }
+  if (!projects.length) {
+    host.innerHTML = '<div class="empty">还没有项目，点击「新建项目」录入第一条商机</div>';
+  } else {
+    const rows = projects.slice().sort((a, b) => {
+      const ai = CRM_PROJECT_STAGES.indexOf(a.stage);
+      const bi = CRM_PROJECT_STAGES.indexOf(b.stage);
+      if (ai !== bi) return ai - bi;
+      return String(a.expectDate || '9999').localeCompare(String(b.expectDate || '9999'));
+    });
+    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>项目名称</th><th>客户</th><th>阶段</th><th>预计金额</th><th>预计成交</th><th>负责人</th><th>阶段变更</th><th>操作</th></tr></thead><tbody>${rows.map((p) => {
+      const idx = CRM_PROJECT_STAGES.indexOf(p.stage);
+      const canPrev = idx > 0;
+      const canNext = idx >= 0 && idx < CRM_PROJECT_STAGES.length - 1;
+      const moves = crmCanEdit()
+        ? `<button class="mini" data-prev="${esc(p.id)}" ${canPrev ? '' : 'disabled'}>← 退回</button><button class="mini" data-next="${esc(p.id)}" ${canNext ? '' : 'disabled'}>推进 →</button>`
+        : '';
+      return `<tr>
+        <td><b>${esc(p.name)}</b>${p.note ? `<div class="muted" style="font-size:11px">${esc(p.note)}</div>` : ''}</td>
+        <td>${esc(p.customer)}</td>
+        <td>${crmStageBadge(p.stage)}</td>
+        <td>${crmMoney(p.amount, p.currency)}</td>
+        <td>${p.expectDate ? esc(p.expectDate) : '<span class="muted">—</span>'}</td>
+        <td>${esc(p.owner || '—')}</td>
+        <td>${p.stageAt ? esc(String(p.stageAt).slice(0, 10)) : '<span class="muted">—</span>'}</td>
+        <td class="actions">${moves}${crmCanEdit() ? `<button class="mini" data-edit="${esc(p.id)}">编辑</button><button class="mini danger" data-del="${esc(p.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
+      </tr>`;
+    }).join('')}</tbody></table></div>`;
+  }
+  const newBtn = document.getElementById('crm-proj-new');
+  if (newBtn) newBtn.onclick = () => openCrmProjectForm(c, null, customers);
+  host.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = () => openCrmProjectForm(c, projects.find((p) => p.id === b.dataset.edit), customers);
+  });
+  host.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('确认删除该项目？')) return;
+      try { await api(`/api/crm/projects/${b.dataset.del}`, { method: 'DELETE' }); toast('项目已删除'); renderCrmProjects(c); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+  const step = async (id, direction) => {
+    try {
+      const res = await api(`/api/crm/projects/${id}/stage`, { method: 'POST', body: { direction } });
+      toast(`${res.from} → ${res.stage}`);
+      renderCrmProjects(c);
+    } catch (e) { toast(e.message, true); }
+  };
+  host.querySelectorAll('[data-next]').forEach((b) => { b.onclick = () => step(b.dataset.next, 'next'); });
+  host.querySelectorAll('[data-prev]').forEach((b) => { b.onclick = () => step(b.dataset.prev, 'prev'); });
+}
+function openCrmProjectForm(c, project, customers) {
+  const p = project || { name: '', customer: '', stage: '初次接触', amount: 0, currency: 'CNY', expectDate: '', owner: '', note: '' };
+  const card = document.getElementById('crm-proj-form-card');
+  const host = document.getElementById('crm-proj-form-host');
+  card.classList.remove('hidden');
+  const options = customers.map((x) => `<option ${x.name === p.customer ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  host.innerHTML = `<div class="catalog-form-title">${project ? '编辑项目 · ' + esc(p.name) : '新建项目'}</div>
+    <form class="form-grid" id="crm-proj-form">
+      <label>项目名称 *<input name="项目名称" value="${esc(p.name)}" required maxlength="80" placeholder="如 上海某品牌 2027 年度巴西莓浆直供" /></label>
+      <label>所属客户 *<select name="客户名称" required>${p.customer ? options : '<option value="">请选择客户</option>' + options}</select></label>
+      <label>阶段<select name="阶段">${crmOpts(CRM_PROJECT_STAGES, p.stage)}</select></label>
+      <label>预计金额<input name="预计金额" type="number" step="0.01" min="0" value="${esc(p.amount || 0)}" /></label>
+      <label>币种<select name="币种">${crmOpts(CRM_PROJECT_CURRENCIES, p.currency)}</select></label>
+      <label>预计成交日期<input name="预计成交日期" type="date" value="${esc(p.expectDate || '')}" /></label>
+      <label>负责人<input name="负责人" value="${esc(p.owner || '')}" /></label>
+      <label class="sales-col-span">备注<textarea name="备注" rows="2">${esc(p.note || '')}</textarea></label>
+    </form>
+    <div class="form-actions"><button class="btn btn-primary" id="crm-proj-save">保存项目</button><button class="btn btn-ghost" id="crm-proj-cancel">取消</button></div>
+    <div class="err" id="crm-proj-err"></div>`;
+  document.getElementById('crm-proj-cancel').onclick = () => card.classList.add('hidden');
+  document.getElementById('crm-proj-save').onclick = async () => {
+    const body = Object.fromEntries(new FormData(document.getElementById('crm-proj-form')).entries());
+    const btn = document.getElementById('crm-proj-save');
+    btn.disabled = true;
+    try {
+      await api(project ? `/api/crm/projects/${project.id}` : '/api/crm/projects', { method: project ? 'PUT' : 'POST', body });
+      toast('项目已保存'); card.classList.add('hidden'); renderCrmProjects(c);
+    } catch (e) {
+      document.getElementById('crm-proj-err').textContent = e.message; btn.disabled = false;
     }
   };
   if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });

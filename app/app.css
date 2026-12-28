@@ -459,3 +459,9 @@ table tr.row-sealed td:nth-child(4) { color: #b91c1c; font-weight: 600; }
   .catalog-image-preview { width: 90px; height: 120px; }
   .grid-head .muted { display: block; margin: 5px 0 0; }
 }
+
+/* ---------- 客户与项目：阶段分布 ---------- */
+.crm-stage-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 0; }
+.crm-stage-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #E1DACC; border-radius: 999px; font-size: 12px; color: #6E7A73; background: #fff; white-space: nowrap; }
+.crm-stage-chip b { color: #16211C; font-size: 13px; }
+@media (max-width: 720px) { .crm-stage-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } }
