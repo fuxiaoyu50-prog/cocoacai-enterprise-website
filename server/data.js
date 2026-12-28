@@ -1754,7 +1754,7 @@ async function deductSampleByKg(actor, opts) {
   const rows = stock
     .filter((x) => String((x.fields || {})['产品名称'] || '').trim() === product)
     .filter((x) => key !== 'supp_out' || String((x.fields || {})['仓库'] || '').trim() === place)
-    .map((x) => ({ row: x, kg: calcSubtotal((x.fields || {})['产品规格'], x.qty) }))
+    .map((x) => ({ row: x, kg: x.kg != null ? Number(x.kg) : calcSubtotal((x.fields || {})['产品规格'], x.qty) }))
     .filter((x) => x.kg > 0)
     .sort((a, b) => (a.row.ts || 0) - (b.row.ts || 0));
   const availKg = round3(rows.reduce((s, x) => s + x.kg, 0));
@@ -1866,7 +1866,7 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
     const unitLc = String(unitNow || '').trim().toLowerCase();
     const grams = /^(g|克)$/.test(unitLc) ? Number(qty)
       : /^(kg|公斤|千克)$/.test(unitLc) ? Number(qty) * 1000 : Number(qty);
-    if (!skipDeduct && product && grams > 0) {
+    if (!skipDeduct && !(Number(f['折算kg']) > 0) && product && grams > 0) {
       if (!origin) throw new Error('请先选择发出地点，发样会按该地点库存扣减重量');
       const ded = await deductSampleByKg(actor, {
         place: origin,
@@ -1880,6 +1880,12 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
       samplePatch['折算kg'] = ded.kg;
       samplePatch['扣减批次'] = ded.batches;
       samplePatch['扣减出库'] = ded.records.map((r) => r.record_id).join(',');
+      // 先落扣减痕迹再完成：若本次请求超时后被重试，凭「折算kg」判定已扣过，避免重复扣库存
+      await lark.updateRecord(TABLES.shipping, recordId, {
+        折算kg: ded.kg,
+        扣减批次: ded.batches,
+        扣减出库: samplePatch['扣减出库'],
+      });
     }
   } else {
     // 销售出库（用途=销售）在录入出库记录时已扣减库存，并自动生成销售记录；
@@ -2511,7 +2517,8 @@ function buildBatchStock(inRows, outRows, withWarehouse, packagingMap) {
         qty = kgPerUnit > 0 ? round3(it.netKg / kgPerUnit) : round3(it.netKg);
       }
       if (qty <= 0) continue;
-      out.push({ fields: outFields, qty, ts: it.ts, batchKey: it.batchKey, batchKg });
+      // kg：批次该规格的精确现存量（克级发样扣减后不会被包装取整吞掉），校验与扣减以此为准
+      out.push({ fields: outFields, qty, kg: round3(it.netKg), ts: it.ts, batchKey: it.batchKey, batchKg });
     }
   }
   return out;
@@ -2526,7 +2533,8 @@ async function assertOutboundStock(key, list, excludeOutId) {
   const resolveOut = makeOutBatchResolver(stock, withWarehouse);
   const avail = new Map();
   for (const x of stock) {
-    avail.set(x.batchKey, round3((avail.get(x.batchKey) || 0) + calcSubtotal(x.fields['产品规格'], x.qty)));
+    const rowKg = x.kg != null ? Number(x.kg) : calcSubtotal(x.fields['产品规格'], x.qty);
+    avail.set(x.batchKey, round3((avail.get(x.batchKey) || 0) + rowKg));
   }
   const used = new Map();
   const locName = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : '';
