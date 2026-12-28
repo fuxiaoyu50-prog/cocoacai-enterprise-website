@@ -2832,7 +2832,7 @@ async function createCustomerOrder(payload) {
   await notifyUsersWithPerm('ship_handle', {
     类型: '客户订单',
     标题: `新${type}订单 ${orderNo}`,
-    内容: `${company} 提交${type}：${summary}，联系人 ${receiver} ${phone}${salesManager ? `，服务销售经理 ${salesManager}` : ''}。请及时处理。`,
+    内容: `${company} 提交${type}：${summary}，联系人 ${receiver} ${phone}，收货地址 ${String(address).slice(0, 80)}${salesManager ? `，服务销售经理 ${salesManager}` : ''}。请及时处理。`,
     关联单号: orderNo,
     关联记录ID: rec.record_id,
   });

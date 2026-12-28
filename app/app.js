@@ -2381,9 +2381,23 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
       <label>运费金额（元）<input name="运费金额" type="number" min="0" step="0.01" value="${esc(sFreight)}" placeholder="选填，计入样品运费统计" /></label>
     </div>
     <div data-prod-chips-wrap></div>` : '';
+  // 客户在索样页填写的资料在展开面板里也原样列一份，处理时不用再回表格里找地址
+  const sampleSubmitted = (isSample && of) ? `
+    <h4 style="margin:0 0 8px">客户提交的索样资料</h4>
+    <div class="sample-info">
+      <div><span class="muted">品牌/公司</span>${esc(of['品牌公司'] || '—')}</div>
+      <div><span class="muted">收货人</span>${esc(of['收货人'] || '—')}</div>
+      <div><span class="muted">联系电话</span>${esc(of['联系电话'] || '—')}</div>
+      <div><span class="muted">用途</span>${esc(of['用途'] || '—')}</div>
+      <div class="wide"><span class="muted">收货地址</span>${esc(of['收货地址'] || '—')}</div>
+      <div class="wide"><span class="muted">样品需求</span>${esc(of['样品说明'] || of['产品名称'] || '—')}</div>
+      <div><span class="muted">销售经理</span>${esc(of['服务销售经理'] || '—')}</div>
+      <div><span class="muted">订单号</span>${esc(of['订单号'] || '—')}</div>
+    </div>` : '';
   return `<div class="process-panel hidden" data-process-panel="${esc(key)}" data-kind="${kind}" data-record-id="${esc(id)}" data-sample="${isSample ? '1' : ''}" data-sales-id="${sf ? esc(salesRec.record_id) : ''}" data-sales-remark="${sf ? esc(sf['备注'] || '') : ''}" data-ship-id="${shf ? esc(shipRec.record_id) : ''}" data-order-done="${shipDone ? '1' : ''}" style="margin-top:12px;padding-top:14px;border-top:1px solid #e5e7eb;text-align:left">
     ${!isSample && kind === 'order' ? `<h4 style="margin:0 0 10px">发货申请${sf ? '（销售采购订单）' : ''}</h4>` : ''}
     ${salesBlock}
+    ${sampleSubmitted}
     ${sampleBlock}
     ${(sf || isSample) ? '<h4 style="margin:14px 0 10px">物流信息</h4>' : ''}
     <div class="form-grid">
@@ -2693,10 +2707,11 @@ function renderDemandTable(box, orders, ships, isSample, reload, sales) {
   let html = '';
   if (orderRows.length) {
     // 采购订单：品牌/公司＝上游发货的目的地（收货仓库）；真正购买方取关联销售记录的客户名称
+    // 索样需求：客户提交的品牌/联系人/电话/收货地址/需求要一眼可见，列数控制在 6 列以内，避免地址被挤出屏幕
     const head = isSample
-      ? '<th>订单号</th><th>品牌/公司</th><th>产品 / 需求</th><th>数量</th><th>收货人</th><th>电话</th><th>地址 / 用途</th><th>销售经理</th><th>操作</th>'
+      ? '<th>订单号</th><th>客户与联系人</th><th>样品需求</th><th>收货地址</th><th>销售经理</th><th>操作</th>'
       : '<th>订单号</th><th>收货仓库</th><th>产品 / 需求</th><th>数量</th><th>客户名称</th><th>地址 / 用途</th><th>操作</th>';
-    const colspan = isSample ? 9 : 7;
+    const colspan = isSample ? 6 : 7;
     html += `<h3>${isSample ? '索样需求（主页 / H5 索样页面提交）' : '客户采购订单'}</h3><div class="table-scroll"><table><thead><tr>${head}</tr></thead><tbody>`;
     orderRows.forEach((r) => {
       const f = r.fields;
@@ -2710,7 +2725,16 @@ function renderDemandTable(box, orders, ships, isSample, reload, sales) {
       const customer = sale ? String(sale.fields['客户名称'] || '') : '';
       const missHtml = miss.length ? `<div class="need-fix">缺少：${esc(miss.join('、'))}</div>` : '';
       if (isSample) {
-        html += `<tr><td class="nowrap">${esc(f['订单号'])}</td><td>${esc(f['品牌公司'])}</td><td>${esc(prod)}</td><td>${qty}</td><td>${esc(f['收货人'])}</td><td class="nowrap">${esc(f['联系电话'])}</td><td class="addr">${esc(f['收货地址'])}<br><span class="muted">${esc(f['用途'] || '')}</span></td><td>${esc(f['服务销售经理'] || '')}</td><td class="actions">${controls}</td></tr>`;
+        // 客户提交的资料逐项展示：品牌/联系人/电话合并一列，收货地址独占宽列并完整换行
+        const contact = [f['收货人'], f['联系电话']].filter(Boolean).map((v) => esc(v)).join(' · ');
+        html += `<tr>
+          <td class="nowrap"><b>${esc(f['订单号'])}</b></td>
+          <td><b>${esc(f['品牌公司'] || '—')}</b><div class="muted" style="font-size:12px">${contact || '<span class="muted">未填写联系人</span>'}</div></td>
+          <td class="addr">${esc(prod)}${f['用途'] ? `<div class="muted" style="font-size:11px">用途：${esc(f['用途'])}</div>` : ''}</td>
+          <td class="addr addr-wide">${f['收货地址'] ? esc(f['收货地址']) : '<span class="err">未填写收货地址</span>'}</td>
+          <td>${esc(f['服务销售经理'] || '—')}</td>
+          <td class="actions">${controls}</td>
+        </tr>`;
       } else {
         html += `<tr><td class="nowrap">${esc(f['订单号'])}</td><td>${esc(f['品牌公司'] || '—')}</td><td>${esc(prod)}</td><td>${qty}</td><td>${customer ? esc(customer) : '<span class="muted">待填写</span>'}${missHtml}</td><td class="addr">${esc(f['收货地址'])}<br><span class="muted">${esc(f['用途'] || '')}${shipped ? ' ｜ 已发货，信息待完善' : ''}</span></td><td class="actions">${controls}</td></tr>`;
       }

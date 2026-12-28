@@ -469,3 +469,10 @@ table tr.row-sealed td:nth-child(4) { color: #b91c1c; font-weight: 600; }
 /* ---------- 侧边栏二级栏目（库存明细 / 销售与样品明细 / 视觉与设计） ---------- */
 .sidebar .nav-subgroup { padding: 10px 20px 2px 24px; font-size: 11px; color: #6b7280; letter-spacing: .06em; }
 .sidebar .nav-subgroup + .nav-item.sub { padding-left: 32px; }
+
+/* ---------- 发样申请：客户提交资料 ---------- */
+td.addr-wide { max-width: 360px; }
+.sample-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin: 0 0 16px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 8px; font-size: 13px; color: #111827; word-break: break-all; }
+.sample-info .muted { margin-right: 8px; }
+.sample-info .wide { grid-column: 1 / -1; }
+@media (max-width: 640px) { .sample-info { grid-template-columns: 1fr; } }
