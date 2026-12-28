@@ -24,6 +24,7 @@
     </a>
 
     <nav class="main-nav" id="mainNav">
+      <a href="#contact" class="nav-sample" data-i18n="nav.contact">联系索样</a>
       <a href="#products" data-i18n="nav.products">产品中心</a>
       <a href="#about" data-i18n="nav.about">关于我们</a>
       <a href="#business" data-i18n="nav.business">业务范围</a>
@@ -31,7 +32,6 @@
       <a href="#supply" data-i18n="nav.supply">供应链与资质</a>
       <a href="#origin" data-i18n="nav.origin">源头实景</a>
       <a href="#services" data-i18n="nav.services">服务与定制</a>
-      <a href="#contact" class="nav-sample" data-i18n="nav.contact">联系索样</a>
       <span class="nav-divider"></span>
       <a href="/app" class="nav-cta">工作台</a>
     </nav>
@@ -93,11 +93,66 @@
   </div>
 </section>
 
+<!-- ============ 联系索样（原「索取样品」与「联系我们」合并，表单沿用原索样页） ============ -->
+<section class="sec sec-contact" id="contact">
+  <div class="wrap">
+    <div class="sec-head sec-head--dark">
+      <span class="sec-index">01</span>
+      <h2 data-i18n="contact.title">联系索样</h2>
+      <span class="sec-tag" data-i18n="contact.tag">CONTACT &amp; SAMPLE</span>
+    </div>
+
+    <div class="contact-panel">
+      <div class="contact-main">
+        <h3 data-i18n="contact.lead">原料询价 · 样品申请 · 定制开发</h3>
+        <p class="contact-desc" data-i18n="contact.desc">告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。首次样品免费，运费到付，销售经理将在 1 个工作日内与您确认。</p>
+
+        <ul class="contact-points">
+          <li data-i18n="contact.p1">首次样品免费</li>
+          <li data-i18n="contact.p2">1 个工作日内响应</li>
+          <li data-i18n="contact.p3">-18℃ 冷链 · 运费到付</li>
+        </ul>
+
+        <div class="contact-actions">
+          <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-i18n="contact.cta">填写联系索样单</a>
+          <a href="/app/order-status.html" class="contact-status-link" data-i18n="contact.status">查询样品进度 →</a>
+        </div>
+        <form class="contact-lookup" action="/app/order-status.html" method="get">
+          <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="输入下单手机号，查订单号与运单号" aria-label="下单手机号" />
+          <button type="submit">查询进度</button>
+        </form>
+        <p class="contact-note" data-i18n="contact.note">索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。</p>
+      </div>
+
+      <aside class="contact-aside">
+        <dl class="contact-list">
+          <div>
+            <dt data-i18n="contact.k1">公司</dt>
+            <dd data-i18n="contact.v1">氧芙森林（中国）· 海南芙氧国际贸易有限公司</dd>
+          </div>
+          <div>
+            <dt data-i18n="contact.k2">业务范围</dt>
+            <dd data-i18n="contact.v2">中国 · 东南亚 · 日韩 · 欧美</dd>
+          </div>
+          <div>
+            <dt data-i18n="contact.k3">主营</dt>
+            <dd data-i18n="contact.v3">巴西莓 · 马黛茶 · 针叶樱桃 · 超级食物原料</dd>
+          </div>
+          <div>
+            <dt data-i18n="contact.k4">服务</dt>
+            <dd data-i18n="contact.v4">进口贸易 · 冷链仓储 · OEM / ODM</dd>
+          </div>
+        </dl>
+      </aside>
+    </div>
+  </div>
+</section>
+
 <!-- ============ 产品中心（置于关于我们之前，默认只展示四个系列） ============ -->
 <section class="sec sec-alt" id="products">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">01</span>
+      <span class="sec-index">02</span>
       <h2 data-i18n="prod.title">产品中心</h2>
       <span class="sec-tag" data-i18n="prod.tag">PRODUCT CATALOGUE</span>
     </div>
@@ -122,7 +177,7 @@
 <section class="sec" id="about">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">02</span>
+      <span class="sec-index">03</span>
       <h2 data-i18n="about.title">关于我们</h2>
       <span class="sec-tag" data-i18n="about.tag">TRADING &amp; SUPPLY CHAIN</span>
     </div>
@@ -153,7 +208,7 @@
 <section class="sec sec-alt" id="business">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">03</span>
+      <span class="sec-index">04</span>
       <h2 data-i18n="biz.title">业务范围</h2>
       <span class="sec-tag" data-i18n="biz.tag">WHAT WE DO</span>
     </div>
@@ -190,7 +245,7 @@
 <section class="sec sec-dark" id="supply">
   <div class="wrap">
     <div class="sec-head sec-head--dark">
-      <span class="sec-index">04</span>
+      <span class="sec-index">05</span>
       <h2 data-i18n="supply.title">供应链与资质</h2>
       <span class="sec-tag" data-i18n="supply.tag">FROM ORCHARD TO FACTORY</span>
     </div>
@@ -261,7 +316,7 @@
 <section class="sec sec-dark sec-dark--alt" id="origin">
   <div class="wrap">
     <div class="sec-head sec-head--dark">
-      <span class="sec-index">05</span>
+      <span class="sec-index">06</span>
       <h2 data-i18n="origin.title">源头实景</h2>
       <span class="sec-tag" data-i18n="origin.tag">FROM PARÁ, BRAZIL</span>
     </div>
@@ -295,7 +350,7 @@
 <section class="sec sec-alt" id="services">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">06</span>
+      <span class="sec-index">07</span>
       <h2 data-i18n="svc.title">服务与定制</h2>
       <span class="sec-tag" data-i18n="svc.tag">B2B SERVICES</span>
     </div>
@@ -334,61 +389,6 @@
         <li data-i18n="svc.app6">RTD 饮料</li>
         <li data-i18n="svc.app7">大健康 · 固体饮料</li>
       </ul>
-    </div>
-  </div>
-</section>
-
-<!-- ============ 联系索样（原「索取样品」与「联系我们」合并，表单沿用原索样页） ============ -->
-<section class="sec sec-contact" id="contact">
-  <div class="wrap">
-    <div class="sec-head sec-head--dark">
-      <span class="sec-index">07</span>
-      <h2 data-i18n="contact.title">联系索样</h2>
-      <span class="sec-tag" data-i18n="contact.tag">CONTACT &amp; SAMPLE</span>
-    </div>
-
-    <div class="contact-panel">
-      <div class="contact-main">
-        <h3 data-i18n="contact.lead">原料询价 · 样品申请 · 定制开发</h3>
-        <p class="contact-desc" data-i18n="contact.desc">告诉我们您的产品方向与用量，我们会提供对应规格、报价与样品方案。首次样品免费，运费到付，销售经理将在 1 个工作日内与您确认。</p>
-
-        <ul class="contact-points">
-          <li data-i18n="contact.p1">首次样品免费</li>
-          <li data-i18n="contact.p2">1 个工作日内响应</li>
-          <li data-i18n="contact.p3">-18℃ 冷链 · 运费到付</li>
-        </ul>
-
-        <div class="contact-actions">
-          <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-i18n="contact.cta">填写联系索样单</a>
-          <a href="/app/order-status.html" class="contact-status-link" data-i18n="contact.status">查询样品进度 →</a>
-        </div>
-        <form class="contact-lookup" action="/app/order-status.html" method="get">
-          <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="输入下单手机号，查订单号与运单号" aria-label="下单手机号" />
-          <button type="submit">查询进度</button>
-        </form>
-        <p class="contact-note" data-i18n="contact.note">索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。</p>
-      </div>
-
-      <aside class="contact-aside">
-        <dl class="contact-list">
-          <div>
-            <dt data-i18n="contact.k1">公司</dt>
-            <dd data-i18n="contact.v1">氧芙森林（中国）· 海南芙氧国际贸易有限公司</dd>
-          </div>
-          <div>
-            <dt data-i18n="contact.k2">业务范围</dt>
-            <dd data-i18n="contact.v2">中国 · 东南亚 · 日韩 · 欧美</dd>
-          </div>
-          <div>
-            <dt data-i18n="contact.k3">主营</dt>
-            <dd data-i18n="contact.v3">巴西莓 · 马黛茶 · 针叶樱桃 · 超级食物原料</dd>
-          </div>
-          <div>
-            <dt data-i18n="contact.k4">服务</dt>
-            <dd data-i18n="contact.v4">进口贸易 · 冷链仓储 · OEM / ODM</dd>
-          </div>
-        </dl>
-      </aside>
     </div>
   </div>
 </section>

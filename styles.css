@@ -992,7 +992,7 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
 .series-close:hover { border-color: var(--forest-700); }
 
 /* ---------------- 联系索样（深色高亮转化区） ---------------- */
-.sec-contact { background: var(--forest-800); color: rgba(255,255,255,.75); }
+.sec-contact { background: var(--forest-800); color: rgba(255,255,255,.75); border-top: 1px solid rgba(255,255,255,.08); }
 .contact-panel { display: grid; grid-template-columns: 1.15fr .85fr; gap: 64px; align-items: stretch; }
 .contact-main h3 { color: #fff; font-size: 24px; letter-spacing: .03em; margin-bottom: 14px; }
 .contact-desc { max-width: 36em; font-size: 14px; line-height: 1.95; color: rgba(255,255,255,.72); }
