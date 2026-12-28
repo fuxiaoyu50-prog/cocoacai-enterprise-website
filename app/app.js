@@ -3161,7 +3161,7 @@ function pieSvg(items) {
     paths += `<path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${color}"/>`;
     angle = a2;
   });
-  const legend = items.map((it, i) => `<div class="legend-item"><span class="legend-dot" style="background:${PIE_COLORS[i % PIE_COLORS.length]}"></span><span class="legend-name">${esc(it.产品名称)}${it.规格 ? ` ${esc(it.规格)}` : ''}</span><strong>${fmtNum(it.占比)}%</strong></div>`).join('');
+  const legend = items.map((it, i) => `<div class="legend-item"><span class="legend-dot" style="background:${PIE_COLORS[i % PIE_COLORS.length]}"></span><span class="legend-name">${esc(it.产品名称)}${it.规格 ? ` ${esc(it.规格)}` : ''}${it.供应商 ? `<span class="muted">（${esc(it.供应商)}）</span>` : ''}</span><strong>${fmtNum(it.占比)}%</strong></div>`).join('');
   return `<div class="pie-wrap"><svg viewBox="0 0 180 180" width="190" height="190">${paths || `<circle cx="90" cy="90" r="78" fill="#e5e7eb"/>`}</svg><div class="legend">${legend}</div></div>`;
 }
 
@@ -3613,7 +3613,7 @@ async function renderStats(c) {
     <p class="muted" style="margin:0 0 12px">按仓储位置统计小计(kg)：现存 = 入库 − 出库。保税仓库存计为「保税仓库」、上海仓库存计为「上海仓库」，补充仓按仓库名称分行；同一产品若来自不同供应商，按供应商分别成行，不合并。</p>
     <div class="card"><h3 style="margin-top:0">库存汇总</h3><div id="stats-body" class="muted">加载中…</div></div>
     <div class="card"><h3 style="margin-top:0">已发样品统计</h3>
-      <p class="muted" style="margin:0 0 8px">全部已发出的样品（发样记录 + 出库「用途=样品」），按样品名称汇总：累计发出数量、发给了谁、样品运费合计。</p>
+      <p class="muted" style="margin:0 0 8px">全部已发出的样品（发样记录 + 出库「用途=样品」），按样品名称 + 供应商汇总：累计发出数量、发给了谁、样品运费合计。</p>
       <div id="sample-sum-body" class="muted">加载中…</div></div>
     <div class="card">
       <div class="sales-head">
@@ -3721,12 +3721,12 @@ async function renderStats(c) {
         <div><div class="muted">样品数量合计</div><strong style="font-size:20px">${fmtNum(totalKg)} kg</strong></div>
         <div><div class="muted">样品运费合计</div><strong style="font-size:20px">${fmtNum(freight)} 元</strong></div>
       </div>`;
-      html += '<div class="table-scroll"><table><thead><tr><th>样品名称</th><th>发样次数</th><th class="num">累计发出数量</th><th>发给了谁</th><th class="num">运费合计</th></tr></thead><tbody>';
+      html += '<div class="table-scroll"><table><thead><tr><th>样品名称</th><th>供应商</th><th>发样次数</th><th class="num">累计发出数量</th><th>发给了谁</th><th class="num">运费合计</th></tr></thead><tbody>';
       prodRows.forEach((p) => {
         const unitText = Object.entries(p.单位).filter(([, q]) => q).map(([u, q]) => `${fmtNum(q)}${u}`).join('、');
         const qtyText = p.kg > 0 ? `${fmtNum(p.kg)}kg${unitText ? `（${unitText}）` : ''}` : (unitText || '0');
         const tos = Array.from(p.客户).map((x) => esc(x)).join('、') || '—';
-        html += `<tr><td>${esc(p.产品名称)}</td><td>${p.次数}</td><td class="num">${esc(qtyText)}</td><td>${tos}</td><td class="num">${p.运费 > 0 ? esc(fmtNum(p.运费)) + ' 元' : '—'}</td></tr>`;
+        html += `<tr><td>${esc(p.产品名称)}</td><td>${esc(p.供应商 || '未标注')}</td><td>${p.次数}</td><td class="num">${esc(qtyText)}</td><td>${tos}</td><td class="num">${p.运费 > 0 ? esc(fmtNum(p.运费)) + ' 元' : '—'}</td></tr>`;
       });
       html += '</tbody></table></div>';
       sbox.innerHTML = html;
@@ -3789,10 +3789,11 @@ async function renderStats(c) {
     if (u) totalByUnit[u] = round3kg((totalByUnit[u] || 0) + (Number(p.数量) || 0));
   }));
   const totalDetail = Object.entries(totalByUnit).filter(([, q]) => q).map(([u, q]) => `${fmtNum(q)}${u}`).join('、');
-  let sh = `<p class="muted" style="margin:0 0 10px">${esc(sales.月份)} 共 ${sales.总单数} 单采购订单，合计 ${fmtNum(totalKg)}kg${totalDetail ? `（${esc(totalDetail)}）` : ''}。销量按 kg 汇总（整袋与拆零包按重量折算相加）。客户名称取自销售订单。点击「查看明细」可查阅该客户当月销售明细。</p>`;
+  let sh = `<p class="muted" style="margin:0 0 10px">${esc(sales.月份)} 共 ${sales.总单数} 单采购订单，合计 ${fmtNum(totalKg)}kg${totalDetail ? `（${esc(totalDetail)}）` : ''}。销量按 kg 汇总（整袋与拆零包按重量折算相加），同名产品按供应商分别统计、不合并。客户名称取自销售订单。点击「查看明细」可查阅该客户当月销售明细。</p>`;
   sh += '<table><thead><tr><th>客户名称</th><th>当月销售产品</th><th>规格单位</th><th>月累计销量</th><th>月采购订单数</th><th>操作</th></tr></thead><tbody>';
   sales.客户.forEach((cu, i) => {
-    const prods = cu.产品列表.map((p) => esc(p.产品名称)).join('<br>');
+    // 同名产品按供应商分行展示，避免不同供应商被误认为同一产品
+    const prods = cu.产品列表.map((p) => `${esc(p.产品名称)}<span class="muted">（${esc(p.供应商 || '未标注')}）</span>`).join('<br>');
     const specs = cu.产品列表.map((p) => esc(p.规格 || '—')).join('<br>');
     sh += `<tr><td><a class="cust-link" data-jump="${i}" title="点击查看销售明细">${esc(cu.客户名称)}</a></td><td>${prods}</td><td>${specs}</td><td>${custQtyCell(cu)}</td><td>${cu.单数}</td><td class="actions"><button class="mini" data-jump="${i}">查看明细 →</button></td></tr>`;
   });
@@ -4066,6 +4067,7 @@ async function loadSampleRecords() {
       fields: {
         客户名称: String(f['收货方'] || f['收货人'] || '').trim() || '未知客户',
         产品名称: String(f['产品名称'] || '').trim() || '未填产品',
+        供应商: String(f['供应商'] || '').trim(),
         规格: String(f['产品规格'] || '').trim(),
         数量: Number(f['发货数量']) || 0,
         单位: String(f['数量单位'] || '').trim(),
@@ -4076,20 +4078,23 @@ async function loadSampleRecords() {
   }
   return list;
 }
-// 按产品汇总样品（样品名称 / 累计发出数量 / 发给了谁 / 运费合计），供汇总统计页展示
+// 按「产品名称 + 供应商」汇总样品（样品名称 / 供应商 / 累计发出数量 / 发给了谁 / 运费合计），供汇总统计页展示
+// 不同供应商的同名产品视为不同产品，分别统计，不合并
 function sampleProductSummary(list) {
   const map = new Map();
   (list || []).forEach((r) => {
     const f = r.fields || {};
     const name = String(f['产品名称'] || '').trim() || '未填产品';
-    const it = map.get(name) || { 产品名称: name, 次数: 0, kg: 0, 单位: {}, 客户: new Set(), 运费: 0 };
+    const sup = String(f['供应商'] || '').trim();
+    const key = `${name}||${sup}`;
+    const it = map.get(key) || { 产品名称: name, 供应商: sup, 次数: 0, kg: 0, 单位: {}, 客户: new Set(), 运费: 0 };
     it.次数 += 1;
     it.kg = round3kg(it.kg + sampleKgFromFields(f));
     const u = String(f['单位'] || '').trim();
     if (u) it.单位[u] = round3kg((it.单位[u] || 0) + (Number(f['数量']) || 0));
     it.客户.add(String(f['客户名称'] || '').trim() || '未知客户');
     it.运费 = Math.round((it.运费 + (Number(f['运费金额']) || 0)) * 100) / 100;
-    map.set(name, it);
+    map.set(key, it);
   });
   return Array.from(map.values()).sort((a, b) => b.kg - a.kg || b.次数 - a.次数);
 }
@@ -4152,10 +4157,13 @@ async function renderSampleStats(c) {
       byCust[cust].运费 = Math.round((byCust[cust].运费 + fee) * 100) / 100;
       addUnitQty(byCust[cust].单位, qty, unit);
       byCust[cust].产品[prod] = round3kg((byCust[cust].产品[prod] || 0) + kg);
-      byProd[prod] = byProd[prod] || { 产品名称: prod, 次数: 0, 总kg: 0, 单位: {}, 客户: new Set(), 运费: 0 };
-      byProd[prod].次数 += 1; byProd[prod].总kg = round3kg(byProd[prod].总kg + kg); byProd[prod].客户.add(cust);
-      byProd[prod].运费 = Math.round((byProd[prod].运费 + fee) * 100) / 100;
-      addUnitQty(byProd[prod].单位, qty, unit);
+      // 产品维度加入供应商：不同供应商的同名产品分别统计，不合并
+      const sup = String(f['供应商'] || '').trim();
+      const prodKey = `${prod}||${sup}`;
+      byProd[prodKey] = byProd[prodKey] || { 产品名称: prod, 供应商: sup, 次数: 0, 总kg: 0, 单位: {}, 客户: new Set(), 运费: 0 };
+      byProd[prodKey].次数 += 1; byProd[prodKey].总kg = round3kg(byProd[prodKey].总kg + kg); byProd[prodKey].客户.add(cust);
+      byProd[prodKey].运费 = Math.round((byProd[prodKey].运费 + fee) * 100) / 100;
+      addUnitQty(byProd[prodKey].单位, qty, unit);
       byMonth[t] = byMonth[t] || { 月份: t, 次数: 0, 总kg: 0, 单位: {}, 运费: 0 };
       byMonth[t].次数 += 1; byMonth[t].总kg = round3kg(byMonth[t].总kg + kg);
       byMonth[t].运费 = Math.round((byMonth[t].运费 + fee) * 100) / 100;
@@ -4165,7 +4173,7 @@ async function renderSampleStats(c) {
     const prodArr = Object.values(byProd).sort((a, b) => b.总kg - a.总kg || b.次数 - a.次数);
     const monthArr = Object.values(byMonth).sort((a, b) => String(b.月份).localeCompare(String(a.月份)));
     const prodTotal = round3kg(prodArr.reduce((s, p) => s + p.总kg, 0));
-    const pieItems = prodArr.map((p) => ({ 产品名称: p.产品名称, 数量: p.总kg, 占比: prodTotal > 0 ? Math.round(p.总kg / prodTotal * 1000) / 10 : 0 }));
+    const pieItems = prodArr.map((p) => ({ 产品名称: p.产品名称, 供应商: p.供应商, 数量: p.总kg, 占比: prodTotal > 0 ? Math.round(p.总kg / prodTotal * 1000) / 10 : 0 }));
     return { custArr, prodArr, monthArr, pieItems, freightTotal };
   }
 
@@ -4198,10 +4206,10 @@ async function renderSampleStats(c) {
       html += `<tr><td>${esc(cu.客户名称)}</td><td>${cu.次数}</td><td>${qtyCell(cu.总kg, cu.单位)}</td><td>${prods}</td><td class="num">${cu.运费 > 0 ? esc(fmtNum(cu.运费)) + ' 元' : '—'}</td></tr>`;
     });
     html += '</tbody></table></div>';
-    html += '<div class="card"><h3 style="margin-top:0">按产品统计</h3><table><thead><tr><th>样品名称</th><th>发样次数</th><th>累计发出数量</th><th>发给了谁</th><th>运费合计</th></tr></thead><tbody>';
+    html += '<div class="card"><h3 style="margin-top:0">按产品统计</h3><table><thead><tr><th>样品名称</th><th>供应商</th><th>发样次数</th><th>累计发出数量</th><th>发给了谁</th><th>运费合计</th></tr></thead><tbody>';
     prodArr.forEach((p) => {
       const tos = Array.from(p.客户).map((c) => esc(c)).join('、');
-      html += `<tr><td>${esc(p.产品名称)}</td><td>${p.次数}</td><td>${qtyCell(p.总kg, p.单位)}</td><td>${tos || '—'}</td><td class="num">${p.运费 > 0 ? esc(fmtNum(p.运费)) + ' 元' : '—'}</td></tr>`;
+      html += `<tr><td>${esc(p.产品名称)}</td><td>${esc(p.供应商 || '未标注')}</td><td>${p.次数}</td><td>${qtyCell(p.总kg, p.单位)}</td><td>${tos || '—'}</td><td class="num">${p.运费 > 0 ? esc(fmtNum(p.运费)) + ' 元' : '—'}</td></tr>`;
     });
     html += '</tbody></table></div>';
     html += `<div class="card"><h3 style="margin-top:0">发样产品占比（按 kg）</h3>${pieSvg(pieItems)}</div>`;

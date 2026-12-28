@@ -2236,6 +2236,8 @@ async function getSalesSummaryRaw(month) {
     const qty = Number(f['采购数量']) || 0;
     const src = srcMap.get(String(f['来源记录ID'] || '')) || {};
     const spec = specUnitText(src);
+    // 供应商：不同供应商的同名产品视为不同产品，优先取销售记录本身，缺失时回落到来源出库记录
+    const sup = String(f['供应商'] || '').trim() || String(src['供应商'] || '').trim();
     // 统一按 kg 汇总：整袋与拆零包（40.8kg/袋 vs 1.02kg/包）按重量折算后再相加，件数按包装分别保留
     const kg = src['产品规格'] ? calcSubtotal(src['产品规格'], qty) : 0;
 
@@ -2245,12 +2247,13 @@ async function getSalesSummaryRaw(month) {
     c.总kg = round3(c.总kg + kg);
     c.金额 = round3(c.金额 + (Number(f['合同金额']) || 0));
     c.单数 += 1;
-    const pk = `${prod}||${spec}||${unit}`;
-    if (!c._prod[pk]) c._prod[pk] = { 产品名称: prod, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
+    // 聚合键加入供应商：同名不同供应商的产品分别统计，不合并
+    const pk = `${prod}||${sup}||${spec}||${unit}`;
+    if (!c._prod[pk]) c._prod[pk] = { 产品名称: prod, 供应商: sup, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
     c._prod[pk].数量 = round3(c._prod[pk].数量 + qty);
     c._prod[pk].kg = round3(c._prod[pk].kg + kg);
 
-    if (!prodMap[pk]) prodMap[pk] = { 产品名称: prod, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
+    if (!prodMap[pk]) prodMap[pk] = { 产品名称: prod, 供应商: sup, 规格: spec, 数量: 0, 单位: unit, kg: 0 };
     prodMap[pk].数量 = round3(prodMap[pk].数量 + qty);
     prodMap[pk].kg = round3(prodMap[pk].kg + kg);
     totalQty = round3(totalQty + qty);
