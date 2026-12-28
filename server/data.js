@@ -2539,20 +2539,51 @@ function buildBatchStock(inRows, outRows, withWarehouse, packagingMap) {
     .filter((r) => ((r.fields || {})['产品名称']))
     .map((r) => ({ fields: r.fields || {}, batchKey: batchExactKey(r.fields || {}, withWarehouse) }));
   const resolveOut = makeOutBatchResolver(inEntries, withWarehouse);
+  // 供应商维度：同一批次键下若有不同供应商，剩余数量必须按供应商分别计算（不同供应商的同名产品不合并）。
+  // 出库行无法归属到具体供应商时（未填且该批次有多个供应商），整批退回合并口径，避免出现来路不明的负数库存。
+  const supOf = (f) => String((f || {})['供应商'] || '').trim();
+  const inSups = new Map();
+  for (const e of inEntries) {
+    const bk = e.batchKey;
+    if (!inSups.has(bk)) inSups.set(bk, new Set());
+    inSups.get(bk).add(supOf(e.fields));
+  }
+  const outPairs = [];
+  for (const r of outRows || []) {
+    const f = r.fields || {};
+    if (!f['产品名称']) continue;
+    outPairs.push({ f, bk: resolveOut(f), sup: supOf(f) });
+  }
+  const splitCache = new Map();
+  const canSplit = (bk) => {
+    if (!splitCache.has(bk)) {
+      const set = inSups.get(bk) || new Set();
+      splitCache.set(bk, set.size > 1);
+    }
+    return splitCache.get(bk);
+  };
+  for (const p of outPairs) {
+    if (!canSplit(p.bk)) continue;
+    if (!p.sup || !inSups.get(p.bk).has(p.sup)) splitCache.set(p.bk, false);
+  }
   const batches = new Map();
-  const push = (f, bk, sign) => {
+  const push = (f, bk, sign, displayKey, sup) => {
     if (!f['产品名称']) return;
-    if (!batches.has(bk)) batches.set(bk, new Map());
-    const specs = batches.get(bk);
+    if (!batches.has(displayKey)) batches.set(displayKey, new Map());
+    const specs = batches.get(displayKey);
     const sk = specKgKey(f);
     if (!specs.has(sk)) {
+      const fields = Object.assign({}, f);
+      if (sup) fields['供应商'] = sup;
       specs.set(sk, {
-        fields: Object.assign({}, f),
+        fields,
         kgPerUnit: specKgPerUnit(f['产品规格']),
         inKg: 0,
         outKg: 0,
         ts: Date.parse(f['创建时间'] || f['入库时间'] || f['出库时间'] || '') || 0,
         batchKey: bk,
+        supplierKey: displayKey,
+        supplier: sup || '',
       });
     }
     const it = specs.get(sk);
@@ -2562,11 +2593,14 @@ function buildBatchStock(inRows, outRows, withWarehouse, packagingMap) {
     const t = Date.parse(f['创建时间'] || f['入库时间'] || f['出库时间'] || '') || 0;
     if (!it.ts || (t && t < it.ts)) it.ts = t;
   };
-  for (const e of inEntries) push(e.fields, e.batchKey, 1);
-  for (const r of outRows) {
-    const f = r.fields || {};
-    if (!f['产品名称']) continue;
-    push(f, resolveOut(f), -1);
+  for (const e of inEntries) {
+    const sup = supOf(e.fields);
+    const displayKey = canSplit(e.batchKey) ? `${e.batchKey}||${sup}` : e.batchKey;
+    push(e.fields, e.batchKey, 1, displayKey, canSplit(e.batchKey) ? sup : '');
+  }
+  for (const p of outPairs) {
+    const split = canSplit(p.bk);
+    push(p.f, p.bk, -1, split ? `${p.bk}||${p.sup}` : p.bk, split ? p.sup : '');
   }
   const out = [];
   for (const specs of batches.values()) {
@@ -2613,7 +2647,7 @@ function buildBatchStock(inRows, outRows, withWarehouse, packagingMap) {
       }
       if (qty <= 0) continue;
       // kg：批次该规格的精确现存量（克级发样扣减后不会被包装取整吞掉），校验与扣减以此为准
-      out.push({ fields: outFields, qty, kg: round3(it.netKg), ts: it.ts, batchKey: it.batchKey, batchKg });
+      out.push({ fields: outFields, qty, kg: round3(it.netKg), ts: it.ts, batchKey: it.batchKey, batchKg, supplierKey: it.supplierKey, 供应商: it.supplier || '' });
     }
   }
   return out;
@@ -4981,6 +5015,7 @@ module.exports = {
   getSuppStock,
   getStatsByLocation,
   aggregateStockByLocation,
+  buildBatchStock,
   getPackaging,
   getFlowCheck,
   listDict,
