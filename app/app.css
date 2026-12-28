@@ -500,3 +500,52 @@ td.addr-wide { max-width: 360px; }
 .toast-modal-text { font-size: 15px; font-weight: 600; color: #0f172a; }
 .toast-modal-tip { margin-top: 8px; font-size: 12px; color: #94a3b8; }
 @keyframes toastFade { from { opacity: 0 } to { opacity: 1 } }
+
+/* ---------- 客户情况汇总：省份地图（纯色，不按数量渐变） ---------- */
+.crm-ov-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid #E1DACC; border-radius: 8px; background: #fff; }
+.crm-ov-tab { padding: 5px 12px; border: none; border-radius: 6px; background: transparent; font-family: inherit; font-size: 12.5px; color: #6E7A73; cursor: pointer; }
+.crm-ov-tab:hover { color: #16211C; }
+.crm-ov-tab.active { background: #0f766e; color: #fff; font-weight: 600; }
+
+.crm-map-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.crm-map-canvas { position: relative; padding: 8px; border: 1px solid #e5e7eb; border-radius: 10px; background: #f8fafc; }
+.crm-map-svg { display: block; width: 100%; height: auto; }
+.crm-prov { fill: #e2edf3; stroke: #fff; stroke-width: .8; cursor: pointer; transition: fill .12s ease; }
+.crm-prov:hover { fill: #bcd9e6; }
+.crm-prov.has-cust { fill: #2f9e8f; }
+.crm-prov.has-cust:hover { fill: #248579; }
+.crm-prov.sel { fill: #0f766e; stroke: #0b3f3b; stroke-width: 1.2; }
+.crm-map-tip { position: absolute; z-index: 5; padding: 4px 8px; border-radius: 6px; background: rgba(15, 23, 42, .9); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.crm-map-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: 12px; color: #6E7A73; }
+.crm-dot { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border: 1px solid #cbd5e1; border-radius: 2px; vertical-align: middle; }
+.crm-dot-cust { background: #2f9e8f; border-color: #248579; }
+.crm-dot-none { background: #e2edf3; }
+.crm-dot-sel { background: #0f766e; border-color: #0b3f3b; }
+
+.crm-map-side { max-height: 620px; overflow-y: auto; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; }
+.crm-side-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid #f1f5f9; }
+.crm-side-head b { font-size: 15px; color: #16211C; }
+.crm-side-head .muted { font-size: 12px; }
+.crm-side-head .mini { margin-left: auto; }
+.crm-side-hint { margin: 8px 0; font-size: 12px; line-height: 1.7; color: #6E7A73; }
+.crm-side-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.crm-prov-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 10px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font-family: inherit; font-size: 13px; color: #16211C; cursor: pointer; }
+.crm-prov-row:hover { border-color: #0f766e; background: #f0fdfa; }
+.crm-prov-row b { color: #0f766e; }
+.crm-side-foot { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e5e7eb; }
+.crm-cust-item { overflow: hidden; border: 1px solid #e5e7eb; border-radius: 8px; }
+.crm-cust-item.open { border-color: #99f6e4; box-shadow: 0 1px 4px rgba(15, 118, 110, .08); }
+.crm-cust-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; padding: 8px 10px; border: none; background: #fff; font-family: inherit; text-align: left; cursor: pointer; }
+.crm-cust-row:hover { background: #f8fafc; }
+.crm-cust-name { font-size: 13.5px; font-weight: 600; color: #16211C; }
+.crm-level { padding: 1px 6px; border-radius: 4px; background: #f1f5f9; font-size: 11px; color: #475569; }
+.crm-cust-meta { flex-basis: 100%; font-size: 11.5px; color: #94a3b8; }
+.crm-cust-detail { padding: 8px 12px 12px; border-top: 1px solid #eef2f7; background: #f8fafc; }
+.crm-detail-row { display: flex; gap: 10px; padding: 3px 0; font-size: 12.5px; line-height: 1.6; }
+.crm-detail-k { flex: 0 0 64px; color: #6E7A73; }
+.crm-detail-v { flex: 1; color: #16211C; word-break: break-all; }
+.crm-detail-actions { margin-top: 8px; }
+@media (max-width: 900px) {
+  .crm-map-grid { grid-template-columns: 1fr; }
+  .crm-map-side { max-height: none; }
+}

@@ -4978,36 +4978,229 @@ function crmDueHtml(summary) {
     ${due.length > 10 ? '<div class="muted" style="margin-top:6px">仅显示前 10 条，完整列表见「跟进记录」</div>' : ''}
   </div>`;
 }
-// 客户情况汇总：全量客户 + 建档人 + 最后编辑人 + 项目进度，任何有编辑权的人都能二次编辑
-async function renderCrmOverview(c) {
-  c.innerHTML = `<h2>客户情况汇总</h2>
-    <div class="card">
-      <div class="grid-head">
-        <div><b>全部客户与项目进度</b><span class="muted">客户档案按建档人归属，这里汇总全部客户；多人可跟进同一客户，每次修改都会记录「最后编辑人」</span></div>
-        <div class="grid-tools" id="crm-ov-tools"></div>
-      </div>
-      <div id="crm-ov-stats" class="muted"></div>
-      <div id="crm-ov-host" class="muted">加载中…</div>
+// ---------- 客户情况汇总：省份地图视图 + 表格视图 ----------
+// 地图口径：纯色填充（有客户 / 暂无客户 / 已选中三档，不按数量渐变）；
+// 点省份 → 右侧列出该省客户 → 再点客户展开详细信息（编辑仍走客户档案表单）
+const CRM_OV_VIEW_KEY = 'crm_ov_view';
+const crmOvState = {
+  view: localStorage.getItem(CRM_OV_VIEW_KEY) === 'table' ? 'table' : 'map',
+  province: '',
+  customer: '',
+};
+// 省界 GeoJSON 只在地图视图才加载（约 150KB gzip），失败可重试
+let chinaGeoPromise = null;
+function loadChinaGeo() {
+  if (!chinaGeoPromise) {
+    chinaGeoPromise = fetch('/app/china.geo.json')
+      .then((r) => {
+        if (!r.ok) throw new Error(`省界数据加载失败（${r.status}）`);
+        return r.json();
+      })
+      .catch((e) => { chinaGeoPromise = null; throw e; });
+  }
+  return chinaGeoPromise;
+}
+// 省界要素名（河北省 / 内蒙古自治区…）→ 简称（河北 / 内蒙古…），与后端 crmProvinceOf 同一口径
+const CRM_PROVINCE_SPECIAL = {
+  内蒙古自治区: '内蒙古', 广西壮族自治区: '广西', 西藏自治区: '西藏',
+  宁夏回族自治区: '宁夏', 新疆维吾尔自治区: '新疆',
+  香港特别行政区: '香港', 澳门特别行政区: '澳门',
+};
+function crmProvinceKeyOf(name) {
+  const n = String(name || '').trim();
+  if (!n) return '';
+  if (CRM_PROVINCE_SPECIAL[n]) return CRM_PROVINCE_SPECIAL[n];
+  return n.replace(/(省|市|自治区|特别行政区)$/, '');
+}
+// 墨卡托投影把省界多边形转 SVG path：视野按中国本土取（不把南海诸岛算进图幅，避免国土被压扁）
+function crmProvincePaths(features, width) {
+  const LON_MIN = 73.4;
+  const LON_MAX = 135.2;
+  const LAT_MIN = 17.6;
+  const LAT_MAX = 53.7;
+  const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+  const scale = width / (((LON_MAX - LON_MIN) * Math.PI) / 180);
+  const yTop = mercY(LAT_MAX);
+  const height = Math.round((yTop - mercY(LAT_MIN)) * scale);
+  const px = (lon) => +((((lon - LON_MIN) * Math.PI) / 180) * scale).toFixed(1);
+  const py = (lat) => +((yTop - mercY(lat)) * scale).toFixed(1);
+  const provinces = [];
+  for (const f of features) {
+    const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+    const parts = [];
+    for (const poly of polys) {
+      for (const ring of poly) {
+        let x1 = Infinity; let x2 = -Infinity; let y1 = Infinity; let y2 = -Infinity;
+        const pts = [];
+        for (const pt of ring) {
+          const x = px(pt[0]); const y = py(pt[1]);
+          if (x < x1) x1 = x;
+          if (x > x2) x2 = x;
+          if (y < y1) y1 = y;
+          if (y > y2) y2 = y;
+          pts.push(`${x} ${y}`);
+        }
+        // 不足 1px 的零星小岛不画（省界整体轮廓不受影响）
+        if (pts.length < 3 || (x2 - x1 < 1 && y2 - y1 < 1)) continue;
+        parts.push(`M${pts.join('L')}Z`);
+      }
+    }
+    if (!parts.length) continue;
+    provinces.push({ key: crmProvinceKeyOf(f.properties.name), name: f.properties.name, d: parts.join('') });
+  }
+  return { width, height, provinces };
+}
+// 客户卡片：点击标题行展开详细信息（联系人 / 电话 / 地址 / 项目阶段 / 跟进等）
+function crmOvCustomerHtml(x) {
+  const detailRows = [
+    ['客户类型', x.type], ['联系人', x.contact], ['联系电话', x.phone], ['邮箱', x.email],
+    ['地址', x.address], ['客户来源', x.source], ['负责人', x.owner],
+    ['项目数', String(x.projectCount || 0)], ['当前阶段', x.stage],
+    ['最近跟进', x.lastFollow],
+    ['下次跟进', x.nextFollow ? `${x.nextFollow}${x.nextStep ? ' · ' + x.nextStep : ''}` : ''],
+    ['建档人', x.creatorName || x.creator],
+    ['最后编辑', x.editor ? `${x.editor}${x.editedAt ? '（' + String(x.editedAt).slice(0, 10) + '）' : ''}` : ''],
+    ['备注', x.note],
+  ];
+  const detail = detailRows.filter((r) => r[1])
+    .map((r) => `<div class="crm-detail-row"><span class="crm-detail-k">${esc(r[0])}</span><span class="crm-detail-v">${esc(r[1])}</span></div>`).join('');
+  return `<div class="crm-cust-item" data-cust="${esc(x.id)}">
+    <button type="button" class="crm-cust-row">
+      <span class="crm-cust-name">${esc(x.name)}</span>
+      ${crmStatusBadge(x.status)}
+      ${x.level ? `<span class="crm-level">${esc(x.level)} 级</span>` : ''}
+      <span class="crm-cust-meta">${esc(x.creatorName || x.creator || '—')} · ${x.projectCount || 0} 个项目${x.stage ? ' · ' + esc(x.stage) : ''}${x.overdue ? ' · 跟进已逾期' : x.due ? ' · 今日待跟进' : ''}</span>
+    </button>
+    <div class="crm-cust-detail hidden">
+      ${detail || '<div class="muted">暂无更多资料</div>'}
+      <div class="crm-detail-actions">${crmCanEdit() ? `<button type="button" class="mini" data-edit="${esc(x.id)}">编辑客户</button>` : '<span class="muted">只读</span>'}</div>
     </div>
-    <div class="card hidden" id="crm-cust-form-card"><div id="crm-cust-form-host"></div></div>`;
-  let payload;
-  try { payload = await api('/api/crm/overview'); } catch (e) {
-    document.getElementById('crm-ov-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  </div>`;
+}
+function crmOvHighlight(host) {
+  host.querySelectorAll('.crm-prov').forEach((p) => {
+    p.classList.toggle('sel', !!crmOvState.province && p.getAttribute('data-prov') === crmOvState.province);
+  });
+}
+function crmOvBindCustomerActions(c, side) {
+  side.querySelectorAll('.crm-cust-row').forEach((btn) => {
+    btn.onclick = () => {
+      const item = btn.closest('.crm-cust-item');
+      const detail = item.querySelector('.crm-cust-detail');
+      const willOpen = detail.classList.contains('hidden');
+      side.querySelectorAll('.crm-cust-detail').forEach((d) => d.classList.add('hidden'));
+      side.querySelectorAll('.crm-cust-item').forEach((i) => i.classList.remove('open'));
+      if (willOpen) { detail.classList.remove('hidden'); item.classList.add('open'); }
+      crmOvState.customer = willOpen ? item.getAttribute('data-cust') : '';
+    };
+  });
+  side.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const all = await api('/api/crm/customers/all');
+        const hit = all.find((x) => x.id === b.getAttribute('data-edit'));
+        if (!hit) { toast('客户不存在，请刷新后重试', true); return; }
+        openCrmCustomerForm(c, hit, () => renderCrmOverview(c));
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+// 右侧栏：未选省 → 各省客户数排行；已选省 → 该省客户列表 + 未标注省份兜底
+function crmOvRenderSide(c, host, groups, unknown) {
+  const side = host.querySelector('#crm-map-side');
+  if (!side) return;
+  const total = Array.from(groups.values()).reduce((n, a) => n + a.length, 0);
+  const sel = crmOvState.province;
+  if (!sel) {
+    const rank = Array.from(groups.entries()).sort((a, b) => b[1].length - a[1].length || String(a[0]).localeCompare(String(b[0])));
+    side.innerHTML = `<div class="crm-side-head"><b>客户分布</b><span class="muted">共 ${total} 个客户 · ${rank.length} 个省份</span></div>
+      <p class="crm-side-hint">点击左侧地图中的省份，查看该省客户；再点客户名称展开详细信息。</p>
+      <div class="crm-side-list">${rank.map(([k, list]) => `<button type="button" class="crm-prov-row" data-goto="${esc(k)}"><span>${esc(k)}</span><b>${list.length}</b></button>`).join('')}</div>
+      ${unknown.length ? `<div class="crm-side-foot"><button type="button" class="crm-prov-row" data-goto="__none__"><span>未标注省份</span><b>${unknown.length}</b></button></div>` : ''}`;
+  } else {
+    const isNone = sel === '__none__';
+    const list = isNone ? unknown : (groups.get(sel) || []);
+    side.innerHTML = `<div class="crm-side-head"><b>${esc(isNone ? '未标注省份' : sel)}</b><span class="muted">${list.length} 个客户</span><button type="button" class="mini" id="crm-side-clear">返回全部</button></div>
+      ${isNone ? '<p class="crm-side-hint">这些客户的地址识别不到省份，补全到「省+市」后即可上图。</p>' : ''}
+      ${list.length ? `<div class="crm-side-list">${list.map((x) => crmOvCustomerHtml(x)).join('')}</div>` : '<div class="empty">该省暂无客户</div>'}`;
+  }
+  side.querySelectorAll('[data-goto]').forEach((b) => {
+    b.onclick = () => {
+      crmOvState.province = b.getAttribute('data-goto');
+      crmOvState.customer = '';
+      crmOvHighlight(host);
+      crmOvRenderSide(c, host, groups, unknown);
+    };
+  });
+  const clear = side.querySelector('#crm-side-clear');
+  if (clear) {
+    clear.onclick = () => {
+      crmOvState.province = '';
+      crmOvState.customer = '';
+      crmOvHighlight(host);
+      crmOvRenderSide(c, host, groups, unknown);
+    };
+  }
+  crmOvBindCustomerActions(c, side);
+}
+async function crmOvRenderMap(c, rows, host) {
+  host.innerHTML = '<div class="muted">省界地图加载中…</div>';
+  let geo;
+  try { geo = await loadChinaGeo(); } catch (e) {
+    host.innerHTML = `<span class="err">${esc(e.message)}</span>`;
     return;
   }
-  const rows = payload.rows || [];
-  const counts = payload.counts || {};
-  const byStatus = counts.byStatus || {};
-  const statusChips = CRM_STATUS_OPTIONS.map((s) => `<span class="crm-stage-chip">${esc(s)}<b>${byStatus[s] || 0}</b></span>`).join('');
-  document.getElementById('crm-ov-stats').innerHTML = `<div class="crm-stage-strip">${statusChips}</div>
-    <div class="muted" style="margin:8px 0 12px">共 ${counts.customers || 0} 个客户 · ${counts.projects || 0} 个项目 · 待跟进 ${counts.due || 0} 个${counts.overdue ? `（已逾期 ${counts.overdue}）` : ''}</div>`;
-  const tools = document.getElementById('crm-ov-tools');
-  if (crmCanEdit()) tools.innerHTML = '<button class="btn btn-ghost" id="crm-ov-jump">我的客户档案</button>';
-  const host = document.getElementById('crm-ov-host');
-  if (!rows.length) {
-    host.innerHTML = '<div class="empty">还没有客户，请先到「客户档案」建档</div>';
-    return;
+  const features = (geo.features || []).filter((f) => f && f.geometry && f.properties && f.properties.name);
+  const map = crmProvincePaths(features, 720);
+  const groups = new Map();
+  const unknown = [];
+  for (const x of rows) {
+    const key = x.province || '';
+    if (!key) { unknown.push(x); continue; }
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(x);
   }
+  // 客户改地址后原选中省份可能没有客户了，这里兜底回到总览
+  if (crmOvState.province && crmOvState.province !== '__none__' && !groups.has(crmOvState.province)) crmOvState.province = '';
+  const paths = map.provinces.map((p) => {
+    const n = (groups.get(p.key) || []).length;
+    const cls = `crm-prov${n ? ' has-cust' : ''}${crmOvState.province === p.key ? ' sel' : ''}`;
+    return `<path class="${cls}" d="${p.d}" data-prov="${esc(p.key)}" data-name="${esc(p.name)}" data-count="${n}"></path>`;
+  }).join('');
+  host.innerHTML = `<div class="crm-map-grid">
+    <div class="crm-map-canvas">
+      <svg class="crm-map-svg" viewBox="0 0 ${map.width} ${map.height}" role="img" aria-label="中国客户分布地图">${paths}</svg>
+      <div class="crm-map-tip hidden"></div>
+      <div class="crm-map-legend">
+        <span><i class="crm-dot crm-dot-cust"></i>有客户</span>
+        <span><i class="crm-dot crm-dot-none"></i>暂无客户</span>
+        <span><i class="crm-dot crm-dot-sel"></i>已选中</span>
+      </div>
+    </div>
+    <div class="crm-map-side" id="crm-map-side"></div>
+  </div>`;
+  const canvas = host.querySelector('.crm-map-canvas');
+  const tip = host.querySelector('.crm-map-tip');
+  host.querySelectorAll('.crm-prov').forEach((p) => {
+    p.addEventListener('mousemove', (ev) => {
+      const box = canvas.getBoundingClientRect();
+      tip.innerHTML = `<b>${esc(p.getAttribute('data-name'))}</b> · ${p.getAttribute('data-count')} 个客户`;
+      tip.classList.remove('hidden');
+      tip.style.left = `${ev.clientX - box.left + 14}px`;
+      tip.style.top = `${ev.clientY - box.top + 12}px`;
+    });
+    p.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+    p.addEventListener('click', () => {
+      const key = p.getAttribute('data-prov');
+      crmOvState.province = crmOvState.province === key ? '' : key;
+      crmOvState.customer = '';
+      crmOvHighlight(host);
+      crmOvRenderSide(c, host, groups, unknown);
+    });
+  });
+  crmOvRenderSide(c, host, groups, unknown);
+}
+function crmOvRenderTable(c, rows, host) {
   host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>客户名称</th><th>建档人</th><th>状态</th><th>项目数</th><th>当前阶段</th><th>最近跟进</th><th>下次跟进</th><th>最后编辑人</th><th>操作</th></tr></thead><tbody>${rows.map((x) => `<tr>
       <td><b>${esc(x.name)}</b>${x.owner ? `<div class="muted" style="font-size:11px">负责人 ${esc(x.owner)}</div>` : ''}</td>
       <td>${esc(x.creatorName || '—')}</td>
@@ -5019,18 +5212,68 @@ async function renderCrmOverview(c) {
       <td>${esc(x.editor || '—')}${x.editedAt ? `<div class="muted" style="font-size:11px">${esc(String(x.editedAt).slice(0, 10))}</div>` : ''}</td>
       <td class="actions">${crmCanEdit() ? `<button class="mini" data-edit="${esc(x.id)}">编辑</button>` : '<span class="muted">只读</span>'}</td>
     </tr>`).join('')}</tbody></table></div>`;
-  const jump = document.getElementById('crm-ov-jump');
-  if (jump) jump.onclick = () => { state.view = 'crm_customers'; renderApp(); };
   host.querySelectorAll('[data-edit]').forEach((b) => {
     b.onclick = async () => {
       try {
         const all = await api('/api/crm/customers/all');
-        const hit = all.find((x) => x.id === b.dataset.edit);
+        const hit = all.find((x) => x.id === b.getAttribute('data-edit'));
         if (!hit) { toast('客户不存在，请刷新后重试', true); return; }
         openCrmCustomerForm(c, hit, () => renderCrmOverview(c));
       } catch (e) { toast(e.message, true); }
     };
   });
+}
+function crmOvRenderBody(c, payload) {
+  const host = document.getElementById('crm-ov-host');
+  if (!host) return;
+  const rows = payload.rows || [];
+  if (!rows.length) {
+    host.innerHTML = '<div class="empty">还没有客户，请先到「客户档案」建档</div>';
+    return;
+  }
+  if (crmOvState.view === 'table') crmOvRenderTable(c, rows, host);
+  else crmOvRenderMap(c, rows, host);
+}
+// 客户情况汇总：全量客户 + 建档人 + 最后编辑人 + 项目进度，任何有编辑权的人都能二次编辑
+async function renderCrmOverview(c) {
+  c.innerHTML = `<h2>客户情况汇总</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>全部客户与项目进度</b><span class="muted">客户档案按建档人归属，这里汇总全部客户；地图上点省份看该省客户，再点客户看详细信息</span></div>
+        <div class="grid-tools" id="crm-ov-tools"></div>
+      </div>
+      <div id="crm-ov-stats" class="muted"></div>
+      <div id="crm-ov-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="crm-cust-form-card"><div id="crm-cust-form-host"></div></div>`;
+  let payload;
+  try { payload = await api('/api/crm/overview'); } catch (e) {
+    document.getElementById('crm-ov-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  const counts = payload.counts || {};
+  const byStatus = counts.byStatus || {};
+  const statusChips = CRM_STATUS_OPTIONS.map((s) => `<span class="crm-stage-chip">${esc(s)}<b>${byStatus[s] || 0}</b></span>`).join('');
+  document.getElementById('crm-ov-stats').innerHTML = `<div class="crm-stage-strip">${statusChips}</div>
+    <div class="muted" style="margin:8px 0 12px">共 ${counts.customers || 0} 个客户 · ${counts.projects || 0} 个项目 · 待跟进 ${counts.due || 0} 个${counts.overdue ? `（已逾期 ${counts.overdue}）` : ''}</div>`;
+  const tools = document.getElementById('crm-ov-tools');
+  tools.innerHTML = `<div class="crm-ov-tabs">
+      <button type="button" class="crm-ov-tab${crmOvState.view === 'map' ? ' active' : ''}" data-ovview="map">地图视图</button>
+      <button type="button" class="crm-ov-tab${crmOvState.view === 'table' ? ' active' : ''}" data-ovview="table">表格视图</button>
+    </div>${crmCanEdit() ? '<button class="btn btn-ghost" id="crm-ov-jump">我的客户档案</button>' : ''}`;
+  const jump = document.getElementById('crm-ov-jump');
+  if (jump) jump.onclick = () => { state.view = 'crm_customers'; renderApp(); };
+  tools.querySelectorAll('[data-ovview]').forEach((b) => {
+    b.onclick = () => {
+      const v = b.getAttribute('data-ovview');
+      if (v === crmOvState.view) return;
+      crmOvState.view = v;
+      localStorage.setItem(CRM_OV_VIEW_KEY, v);
+      tools.querySelectorAll('[data-ovview]').forEach((x) => x.classList.toggle('active', x.getAttribute('data-ovview') === v));
+      crmOvRenderBody(c, payload);
+    };
+  });
+  crmOvRenderBody(c, payload);
 }
 async function renderCrmCustomers(c) {
   c.innerHTML = `<h2>客户档案</h2>

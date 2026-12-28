@@ -4390,6 +4390,26 @@ async function saveStockStatus(actor, name, status, note) {
 // 客户是主档（按客户名称唯一），跟进记录按客户名称归集，待跟进提醒取每个客户最近一次跟进的下次跟进日期。
 const CRM_CUSTOMER_STATUS = ['潜在', '跟进中', '已成交', '暂停'];
 const CRM_CUSTOMER_LEVELS = ['A', 'B', 'C'];
+// 省级行政区简称（客户分布地图用；与前端地图省界名称一一对应）
+const CRM_PROVINCES = [
+  '北京', '天津', '河北', '山西', '内蒙古', '辽宁', '吉林', '黑龙江', '上海', '江苏',
+  '浙江', '安徽', '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '广西',
+  '海南', '重庆', '四川', '贵州', '云南', '西藏', '陕西', '甘肃', '青海', '宁夏',
+  '新疆', '台湾', '香港', '澳门',
+];
+// 从客户地址识别省份：出现位置最靠前者优先，同一位置取更长的名称
+// （避免「上海南汇」被识别成海南、「河北区」（天津）被误判等）
+function crmProvinceOf(address) {
+  const s = String(address == null ? '' : address);
+  if (!s.trim()) return '';
+  let hit = null;
+  for (const key of CRM_PROVINCES) {
+    const idx = s.indexOf(key);
+    if (idx < 0) continue;
+    if (!hit || idx < hit.idx || (idx === hit.idx && key.length > hit.key.length)) hit = { idx, key };
+  }
+  return hit ? hit.key : '';
+}
 const CRM_FOLLOWUP_WAYS = ['电话', '微信', '邮件', '拜访', '其他'];
 const CRM_CUSTOMER_FIELDS = [
   ['客户名称', 1], ['客户类型', 1], ['联系人', 1], ['联系电话', 1], ['邮箱', 1],
@@ -4814,6 +4834,15 @@ async function crmOverview() {
       status: x.status,
       level: x.level,
       owner: x.owner,
+      type: x.type,
+      contact: x.contact,
+      phone: x.phone,
+      email: x.email,
+      source: x.source,
+      address: x.address,
+      note: x.note,
+      // 客户分布地图：按地址识别省份，识别不出归「未标注」
+      province: crmProvinceOf(x.address),
       creator: x.creator,
       creatorName: x.creatorName || x.creator,
       editor: x.editor,
@@ -4941,6 +4970,8 @@ module.exports = {
   CRM_CUSTOMER_STATUS,
   CRM_CUSTOMER_LEVELS,
   CRM_FOLLOWUP_WAYS,
+  CRM_PROVINCES,
+  crmProvinceOf,
   normalizeCrmCustomer,
   normalizeCrmFollowup,
   listCrmCustomers,
