@@ -2581,8 +2581,8 @@ function bindChipSliders(root) {
     const extraHint = panel.querySelector('.sample-extra-hint');
     const extraBtn = panel.querySelector('[data-sample-extra-toggle]');
     if (extraBtn) {
-      extraBtn.onclick = () => {
-        const on = panel.dataset.sampleExtra !== '1';
+      // 打开已有临时样记录时保持「可手工填写」，避免把原产品名清掉
+      const applyExtra = (on) => {
         panel.dataset.sampleExtra = on ? '1' : '0';
         extraBtn.classList.toggle('chip-active', on);
         extraBtn.textContent = on ? '临时样：可手工填写' : '临时样（库存外）';
@@ -2590,6 +2590,8 @@ function bindChipSliders(root) {
         if (!isSamplePanel && unitInput) unitInput.readOnly = !on;
         if (extraHint) extraHint.classList.toggle('hidden', !on);
       };
+      extraBtn.onclick = () => applyExtra(panel.dataset.sampleExtra !== '1');
+      if (panel.dataset.sampleExtra === '1') applyExtra(true);
     }
     fillProds();
     fillUnits();
@@ -2968,15 +2970,22 @@ function shipEditFormHtml(r) {
   const opts = ['中通', '顺丰', '京东', '蓝熊冷链', '其他']
     .map((v) => `<option value="${v}"${carrier === v ? ' selected' : ''}>${v}</option>`).join('');
   const isSample = f['申请类型'] === '发样';
-  return `<div class="ship-edit"${isSample ? ' data-sample="1"' : ''}>
-    <h4 style="margin:0 0 8px">${isSample ? '修改发样记录（改克重会同步调整库存）' : '补充 / 修改物流信息'}</h4>
+  // 临时样（库存外，不扣库存）：原记录折算 kg 为 0 视为临时样，产品可手工填写
+  const rawSample = isSample && !(Number(f['折算kg']) > 0);
+  return `<div class="ship-edit"${isSample ? ` data-sample="1" data-sample-extra="${rawSample ? '1' : '0'}" data-orig-product="${esc(f['产品名称'] || '')}" data-orig-qty="${esc(f['数量'] == null ? '' : f['数量'])}" data-orig-place="${esc(f['发出地点'] || '')}" data-orig-raw="${rawSample ? '1' : '0'}"` : ''}>
+    <h4 style="margin:0 0 8px">${isSample ? '修改发样记录（改产品/克重/发出地点会先撤销原扣减再按新值重扣）' : '补充 / 修改物流信息'}</h4>
     ${isSample ? `<div class="form-grid">
       <label>客户名称<input data-ship-field="客户名称" type="text" value="${esc(f['客户名称'] || '')}" /></label>
       <label>收货信息<input data-ship-field="收货信息" type="text" value="${esc(f['收货信息'] || '')}" /></label>
-      <label>样品产品<input data-ship-field="产品名称" type="text" value="${esc(f['产品名称'] || '')}" /></label>
+      <div class="chip-field sales-col-span">
+        <span class="field-label">样品产品<button type="button" class="mini sample-extra-toggle${rawSample ? ' chip-active' : ''}" data-sample-extra-toggle>${rawSample ? '临时样：可手工填写' : '临时样（库存外）'}</button></span>
+        <input data-ship-field="产品名称" name="产品名称" class="chip-value" value="${esc(f['产品名称'] || '')}"${rawSample ? '' : ' readonly'} placeholder="先选发出地点，再点下方库存产品勾选" />
+        <div class="sample-extra-hint muted${rawSample ? '' : ' hidden'}">临时样不受库存限制：可直接填写产品名称，保存后不扣库存。</div>
+        <div data-prod-chips-wrap></div>
+        <div data-convert-hint-wrap></div>
+      </div>
       <label>样品克重（g）<input data-ship-field="数量" type="number" min="0" step="0.01" value="${esc(f['数量'] || '')}" /></label>
       <label>单位<input data-ship-field="单位" type="text" value="g" readonly /></label>
-      <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" data-ship-raw style="width:auto" ${Number(f['折算kg']) > 0 ? '' : 'checked'} />库存外临时样（不扣库存）</label>
     </div>` : ''}
     <div class="form-grid">
       <label>处理方式<input data-ship-field="处理方式" type="text" value="${esc(f['处理方式'] || '')}" /></label>
@@ -3017,10 +3026,21 @@ function bindShipEdit(box, reload) {
       const body = {};
       root.querySelectorAll('[data-ship-field]').forEach((el) => { body[el.dataset.shipField] = el.value; });
       if (root.dataset.sample === '1') {
-        // 发样记录：通知后端按新克重撤销旧扣减并重扣库存
-        body['修改样品'] = '1';
-        const raw = root.querySelector('[data-ship-raw]');
-        if (raw && raw.checked) body['不扣库存'] = '1';
+        const wasRaw = root.dataset.origRaw === '1';
+        const isRaw = root.dataset.sampleExtra === '1';
+        const origProduct = String(root.dataset.origProduct || '');
+        const origQty = String(root.dataset.origQty || '');
+        const origPlace = String(root.dataset.origPlace || '');
+        const productChanged = String(body['产品名称'] || '') !== origProduct;
+        const qtyChanged = String(body['数量'] || '') !== origQty;
+        const placeChanged = String(body['发出地点'] || '') !== origPlace;
+        // 只有真正改了发出内容才动库存：否则仅改运单号/客户也会触发撤销重扣，遇到库存变化会白报错
+        if (productChanged || qtyChanged || placeChanged || wasRaw !== isRaw) {
+          // 发样记录：通知后端先撤销原扣减、再按新值重扣库存
+          body['修改样品'] = '1';
+        }
+        if (isRaw) body['不扣库存'] = '1';
+        if (!isRaw && !String(body['产品名称'] || '').trim()) { toast('请点选样品产品', true); b.disabled = false; return; }
       }
       b.disabled = true;
       try {
@@ -3958,9 +3978,18 @@ async function renderSampleDetail(c) {
   const box = document.getElementById('sample-detail-body');
   const reload = () => renderSampleDetail(c);
   try {
-    const rows = await api('/api/shipping', { timeout: 25000 });
+    // 同时取各仓现有库存：修改发样记录时可直接点选该发出地点的标准产品名，避免手写导致扣减对不上库存
+    const [rows, bStock, sStock, pStock] = await Promise.all([
+      api('/api/shipping', { timeout: 25000 }),
+      api('/api/bonded-stock', { timeout: 25000 }).catch(() => []),
+      api('/api/shanghai-stock', { timeout: 25000 }).catch(() => []),
+      api('/api/supp-stock', { timeout: 25000 }).catch(() => []),
+    ]);
+    state.stockByPlace = buildStockByPlace(bStock, sStock, pStock);
+    state.stockDetailByPlace = buildStockDetailByPlace(bStock, sStock, pStock);
     const list = rows.filter((r) => r.fields['申请类型'] === '发样' && r.fields['状态'] === '已完成')
       .sort((a, b) => String(b.fields['完成时间']).localeCompare(String(a.fields['完成时间'])));
+    await loadShipPlaces(list, []);
     if (!list.length) { box.innerHTML = '<div class="empty">暂无发样记录</div>'; return; }
     let html = '<div class="table-scroll"><table><thead><tr><th>申请单号</th><th>申请时间</th><th>客户名称</th><th>产品/需求</th><th>数量</th><th>状态</th><th>承运公司</th><th>运单号</th><th>发出地点</th><th>运费</th><th>完成时间</th><th>操作</th></tr></thead><tbody>';
     for (const r of list) {
