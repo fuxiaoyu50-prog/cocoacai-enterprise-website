@@ -1534,7 +1534,16 @@ async function confirmPasswordReset(payload) {
 }
 
 // ---------- 通知 ----------
+// 测试/验证产生的单据不写正式通知：避免验证账号、验证单据在正式通知栏留下痕迹
+// 规则：接收人是验证账号（qa*/test* 等前缀），或标题/内容/关联单号带【验证】【测试】标记
+const TEST_USER_PREFIX = /^(qa|qacheck|test|shipcheck|crmcheck|shipcheck)/i;
+function isTestNotice(username, payload) {
+  if (TEST_USER_PREFIX.test(String(username || '').trim())) return true;
+  const text = `${(payload && payload['标题']) || ''}${(payload && payload['内容']) || ''}${(payload && payload['关联单号']) || ''}`;
+  return /【验证】|【测试】/.test(text);
+}
 async function createNotification(username, payload) {
+  if (isTestNotice(username, payload)) return null;
   return lark.createRecord(TABLES.notifications, {
     接收人: username,
     类型: payload['类型'] || '通用',
@@ -1550,6 +1559,8 @@ async function notifyUsersWithPerm(permKey, payload) {
   const users = await lark.listRecords(TABLES.users);
   const targets = users.filter((u) => getPerms(u).includes(permKey));
   if (!targets.length) return;
+  // 测试单据不进入正式通知栏
+  if (isTestNotice('', payload)) return;
   const now = nowISO();
   // 一次批量写入替代逐个用户串行创建，减少飞书往返次数
   await lark.batchCreate(TABLES.notifications, targets.map((u) => ({
