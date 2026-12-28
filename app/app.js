@@ -588,8 +588,19 @@ function fmtNum(v) {
   return String(Math.round(n * 1000) / 1000);
 }
 function toast(msg, isErr) {
+  // 提交/保存成功统一用居中确认弹窗（点击或 2.2 秒后自动关闭），避免操作员漏看右上角小提示
+  if (!isErr) {
+    const mask = document.createElement('div');
+    mask.className = 'toast-modal-mask';
+    mask.innerHTML = `<div class="toast-modal"><div class="toast-modal-icon">✓</div><div class="toast-modal-text">${esc(msg)}</div><div class="toast-modal-tip">点击任意位置关闭</div></div>`;
+    const close = () => mask.remove();
+    mask.onclick = close;
+    document.body.appendChild(mask);
+    setTimeout(close, 2200);
+    return;
+  }
   const t = document.createElement('div');
-  t.className = 'toast' + (isErr ? ' err' : '');
+  t.className = 'toast err';
   t.textContent = msg;
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 2600);
