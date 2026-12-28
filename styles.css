@@ -1014,6 +1014,32 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
 }
 .contact-status-link:hover { color: #fff; border-color: #fff; }
 .contact-note { margin-top: 18px; font-size: 12px; line-height: 1.8; color: rgba(255,255,255,.5); }
+/* 主页「查询样品进度」：输入下单手机号直接跳查询页（GET 表单，无需依赖脚本） */
+.contact-lookup { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; max-width: 460px; }
+.contact-lookup input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255,255,255,.28);
+  border-radius: 6px;
+  background: rgba(255,255,255,.06);
+  color: #fff;
+  font-size: 13px;
+}
+.contact-lookup input::placeholder { color: rgba(255,255,255,.45); }
+.contact-lookup input:focus { outline: none; border-color: #d8b46a; background: rgba(255,255,255,.1); }
+.contact-lookup button {
+  padding: 12px 20px;
+  border: 1px solid #d8b46a;
+  border-radius: 6px;
+  background: transparent;
+  color: #d8b46a;
+  font-size: 13px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease;
+}
+.contact-lookup button:hover { background: #d8b46a; color: #0a1f17; }
 .contact-aside {
   padding: 26px 28px;
   background: rgba(255,255,255,.04);

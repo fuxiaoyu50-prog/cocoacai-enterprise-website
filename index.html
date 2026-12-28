@@ -362,6 +362,10 @@
           <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-i18n="contact.cta">填写联系索样单</a>
           <a href="/app/order-status.html" class="contact-status-link" data-i18n="contact.status">查询样品进度 →</a>
         </div>
+        <form class="contact-lookup" action="/app/order-status.html" method="get">
+          <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="输入下单手机号，查订单号与运单号" aria-label="下单手机号" />
+          <button type="submit">查询进度</button>
+        </form>
         <p class="contact-note" data-i18n="contact.note">索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。</p>
       </div>
 

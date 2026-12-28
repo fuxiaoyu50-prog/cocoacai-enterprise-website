@@ -287,6 +287,7 @@ form {
   letter-spacing: .12em;
 }
 .link-more { display: block; margin-top: 16px; font-size: 12.5px; color: var(--gold); text-decoration: none; }
+.done-tip { margin: 10px 0 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
 
 /* ---------------- 订单查询结果（order-status） ---------------- */
 .result { margin: 16px 20px; padding: 16px; background: var(--paper); border: 1px solid var(--line); }
@@ -307,6 +308,23 @@ form {
 .r-value { flex: 1; color: var(--ink); word-break: break-all; }
 .r-sep { height: 1px; background: var(--line); margin: 10px 0; }
 .r-tip { margin: 12px 0 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.r-count { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.r-card { padding: 14px 16px; border: 1px solid var(--line); background: #fff; }
+.r-card + .r-card { margin-top: 14px; }
+.r-card .r-head { margin-bottom: 6px; }
+.status {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.status.st-pending { color: #92400e; background: #fef3c7; }
+.status.st-ok { color: #1d4ed8; background: #dbeafe; }
+.status.st-done { color: #166534; background: #dcfce7; }
+.status.st-cancel { color: #6b7280; background: #f3f4f6; }
 
 .foot { padding: 26px 20px 10px; text-align: center; font-size: 11.5px; letter-spacing: .08em; color: var(--muted); }
 .foot a { color: var(--gold); text-decoration: none; }

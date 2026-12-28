@@ -186,6 +186,9 @@
           return;
         }
         $('done-no').textContent = res.data['订单号'] || '';
+        // 提交成功后，查询入口自动带上本次手机号，客户回来查询时不用再记订单号
+        var more = document.querySelector('#done .link-more');
+        if (more) more.href = 'order-status.html?phone=' + encodeURIComponent($('phone').value.trim());
         saveProfile();
         formWrap.classList.add('hidden');
         doneView.classList.remove('hidden');

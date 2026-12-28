@@ -395,6 +395,15 @@ route('POST', '/api/public/order', h(async (req, res) => {
   send(res, 200, await data.createCustomerOrder(body));
 }));
 
+// 客户自助查询：凭手机号列出本人的索样/采购订单与物流进度（免登录，按 IP 限流防枚举）
+route('GET', '/api/public/my-orders', h(async (req, res) => {
+  if (!(await publicLimiter.hit(`myorders:${clientIp(req)}`, 20, 60000)).allowed) {
+    return send(res, 429, { error: '查询过于频繁，请稍后再试' });
+  }
+  const u = new URL(req.url, 'http://localhost');
+  send(res, 200, await data.queryCustomerOrdersByPhone(u.searchParams.get('phone') || ''));
+}));
+
 // 预留：客户凭订单号 + 手机号查询进度（页面入口暂不开放）
 route('GET', '/api/public/order-status', h(async (req, res) => {
   if (!(await publicLimiter.hit(`qry:${clientIp(req)}`, 20, 60000)).allowed) {

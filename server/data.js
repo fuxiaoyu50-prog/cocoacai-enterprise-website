@@ -3222,6 +3222,55 @@ async function queryCustomerOrder(orderNo, phone) {
   return out;
 }
 
+// 客户自助查询：凭手机号列出该手机号提交过的订单及物流进度
+// 只按手机号匹配，不返回详细收货地址；收货人做脱敏，避免凭手机号拿到完整客户资料
+function maskCustomerName(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (s.length <= 1) return s;
+  return `${s[0]}${'*'.repeat(Math.min(3, s.length - 1))}`;
+}
+const CUSTOMER_QUERY_LIMIT = 20;
+async function queryCustomerOrdersByPhone(phone) {
+  const p = String(phone == null ? '' : phone).trim();
+  if (!/^1[3-9]\d{9}$/.test(p)) throw new Error('请输入正确的 11 位手机号');
+  const rows = await lark.listRecords(TABLES.orders);
+  const mine = rows.filter((r) => String((r.fields || {})['联系电话'] || '').trim() === p);
+  if (!mine.length) return { orders: [], count: 0 };
+  const shipNos = new Set(mine.map((r) => String(r.fields['发货单号'] || '').trim()).filter(Boolean));
+  const byNo = new Map();
+  if (shipNos.size) {
+    try {
+      const ships = await lark.listRecords(TABLES.shipping);
+      ships.forEach((s) => {
+        const no = String((s.fields || {})['申请单号'] || '').trim();
+        if (no && shipNos.has(no)) byNo.set(no, s.fields || {});
+      });
+    } catch (e) { /* 物流信息读取失败不影响订单本身 */ }
+  }
+  const orders = mine.map((r) => {
+    const f = r.fields || {};
+    const s = byNo.get(String(f['发货单号'] || '').trim()) || {};
+    return {
+      订单号: String(f['订单号'] || ''),
+      订单类型: String(f['订单类型'] || ''),
+      状态: String(f['状态'] || ''),
+      品牌公司: String(f['品牌公司'] || ''),
+      收货人: maskCustomerName(f['收货人']),
+      产品名称: String(f['产品名称'] || ''),
+      样品说明: String(f['样品说明'] || ''),
+      数量: f['数量'] != null && Number(f['数量']) > 0 ? Number(f['数量']) : '',
+      单位: String(f['单位'] || ''),
+      提交时间: String(f['提交时间'] || ''),
+      承运公司: String(s['承运公司'] || ''),
+      运单号: String(s['运单号'] || ''),
+      发出地点: String(s['发出地点'] || ''),
+      发货时间: String(s['完成时间'] || s['处理时间'] || ''),
+    };
+  }).sort((a, b) => String(b.提交时间).localeCompare(String(a.提交时间)));
+  return { orders: orders.slice(0, CUSTOMER_QUERY_LIMIT), count: orders.length };
+}
+
 // ================= 氧芙商城（B2B 原料商城） =================
 // 表结构（飞书已创建，字段名与这里保持一致；新增字段需同步两端）
 const SHOP_PRODUCT_FIELDS = [
@@ -4955,6 +5004,8 @@ module.exports = {
   completeCustomerOrder,
   cancelCustomerOrder,
   queryCustomerOrder,
+  queryCustomerOrdersByPhone,
+  maskCustomerName,
   // 官网产品中心
   websiteProductFields,
   websiteSeriesFields,
