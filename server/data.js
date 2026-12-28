@@ -59,13 +59,35 @@ const PERMISSIONS = [
   { key: 'crm_edit', label: '客户与跟进（编辑）' },
 ];
 const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
+// 岗位标签（角色 key → 中文名），前端展示与下拉均以此为唯一口径
+const ROLE_LABELS = {
+  super: '超级管理员',
+  admin: '内部管理员',
+  client_manager: '客户经理',
+  designer: '设计师',
+  warehouse: '库存管理',
+  production_manager: '生产管理',
+  bonded: '合作商操作员',
+};
+const ROLE_KEYS = Object.keys(ROLE_LABELS);
+// 各岗位的默认权限（可在「权限管理」随时改；super 由「是否超管」标记，永远全权限）
 const DEFAULT_PERMS_BY_ROLE = {
   admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop', 'crm_view', 'crm_edit'],
+  client_manager: ['crm_view', 'crm_edit', 'sales', 'ship_apply', 'stats'],
+  designer: ['product_edit', 'shop', 'stats'],
+  warehouse: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'stock_status', 'stats'],
+  production_manager: ['production', 'ship_apply', 'stats'],
   bonded: ['bonded_edit', 'ship_apply', 'stats'],
+  super: ALL_PERM_KEYS.slice(),
 };
 const SUPER_USERNAME = '傅小渝';
 
+// 归属（注册表单显示名）→ 角色 key；超级管理员不开放自助注册，只能由用户管理指定
 const AFFILIATION_ROLE = {
+  客户经理: 'client_manager',
+  设计师: 'designer',
+  库存管理: 'warehouse',
+  生产管理: 'production_manager',
   氧芙森林内部管理员: 'admin',
   合作商操作员: 'bonded',
 };
@@ -74,8 +96,8 @@ function mapRole(affiliation) {
 }
 
 function isSuperUser(user) {
-  // 超管只能由用户表中的明确权限记录决定，禁止按用户名硬编码判断
-  return !!user && user.fields['是否超管'] === '是';
+  // 超管只能由用户表中的明确标记或「超级管理员」岗位决定，禁止按用户名硬编码判断
+  return !!user && (user.fields['是否超管'] === '是' || user.fields['角色'] === 'super');
 }
 function getPerms(user) {
   if (!user) return [];
@@ -1309,7 +1331,7 @@ async function createUser(payload, actor) {
   const email = String(payload['邮箱'] || '').trim();
   const pwd = String(payload['密码'] || '');
   if (!username) throw new Error('请填写用户名');
-  if (!['admin', 'bonded'].includes(role)) role = 'bonded';
+  if (!ROLE_KEYS.includes(role)) role = 'bonded';
   if (!pwd || pwd.length < 6) throw new Error('密码至少 6 位');
   const users = await lark.listRecords(TABLES.users);
   if (users.some((r) => r.fields['用户名'] === username)) throw new Error('用户名已存在');
@@ -1341,7 +1363,7 @@ async function updateUser(recordId, payload, actor) {
   if (payload['角色'] !== undefined) {
     if (superTarget) throw new Error('不能修改超级管理员的角色');
     const r = String(payload['角色']).trim();
-    if (!['admin', 'bonded'].includes(r)) throw new Error('角色非法');
+    if (!ROLE_KEYS.includes(r)) throw new Error('角色非法');
     fields['角色'] = r;
   }
   if (payload['邮箱'] !== undefined) fields['邮箱'] = String(payload['邮箱']).trim();
@@ -1397,7 +1419,7 @@ async function createRegistration(payload) {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('请填写正确的邮箱（用于找回密码）');
   if (!pwd || pwd.length < 6) throw new Error('登录密码至少 6 位');
   const role = mapRole(affiliation);
-  if (!role) throw new Error('归属只能是「氧芙森林内部管理员」或「合作商操作员」');
+  if (!role) throw new Error(`归属只能是：${Object.keys(AFFILIATION_ROLE).join(' / ')}`);
 
   const users = await lark.listRecords(TABLES.users);
   if (users.some((r) => r.fields['用户名'] === phone)) throw new Error('该联系电话已注册为账号，请直接登录或更换号码');
@@ -4182,6 +4204,8 @@ const CRM_CUSTOMER_FIELDS = [
   ['客户名称', 1], ['客户类型', 1], ['联系人', 1], ['联系电话', 1], ['邮箱', 1],
   ['客户来源', 1], ['客户等级', 1], ['负责人', 1], ['状态', 1], ['地址', 1],
   ['备注', 1], ['创建时间', 1], ['更新时间', 1],
+  // 归属：建档人（客户跟着建档人走，建档者视为项目发起人）+ 最后编辑人（多人协作留痕）
+  ['建档人', 1], ['建档人姓名', 1], ['最后编辑人', 1], ['最后编辑时间', 1],
 ];
 const CRM_FOLLOWUP_FIELDS = [
   ['客户名称', 1], ['跟进日期', 1], ['跟进方式', 1], ['跟进内容', 1],
@@ -4212,6 +4236,25 @@ function ensureCrmTable(key, tableName, fieldDefs) {
   return crmTablePromises[key];
 }
 function ensureCrmCustomerTable() { return ensureCrmTable('crm_customers', '客户档案', CRM_CUSTOMER_FIELDS); }
+// 客户表可能早于「建档人/最后编辑人」字段创建，这里幂等补齐缺失列（进程内只尝试一次）
+let crmCustomerFieldPromise = null;
+function ensureCrmCustomerExtraFields() {
+  if (!crmCustomerFieldPromise) {
+    crmCustomerFieldPromise = (async () => {
+      const tableId = await ensureCrmCustomerTable();
+      if (!tableId) return false;
+      const existing = new Set(await lark.listFields(tableId));
+      for (const [name] of CRM_CUSTOMER_FIELDS) {
+        if (!existing.has(name)) await lark.createField(tableId, name, 1);
+      }
+      return true;
+    })().catch((e) => {
+      crmCustomerFieldPromise = null;
+      throw new Error(`客户档案字段初始化失败：${e.message}`);
+    });
+  }
+  return crmCustomerFieldPromise;
+}
 function ensureCrmFollowupTable() { return ensureCrmTable('crm_followups', '客户跟进记录', CRM_FOLLOWUP_FIELDS); }
 function isDateStr(v) {
   const s = String(v == null ? '' : v).trim();
@@ -4272,10 +4315,12 @@ function normalizeCrmFollowup(input) {
     负责人: String(f['负责人'] || '').trim().slice(0, 40),
   };
 }
-async function listCrmCustomers() {
-  await ensureCrmCustomerTable();
+// viewer 传入时按归属过滤：客户跟着建档人走，只有建档人（与超级管理员）能在「客户档案」看到；
+// 不传 viewer 表示全量（「客户情况汇总」与待跟进提醒用，多人协作场景）
+async function listCrmCustomers(viewer) {
+  await ensureCrmCustomerExtraFields();
   const rows = await lark.listRecords(TABLES.crm_customers);
-  return rows.map((r) => ({
+  const list = rows.map((r) => ({
     id: r.record_id,
     name: String(r.fields['客户名称'] || '').trim(),
     type: String(r.fields['客户类型'] || ''),
@@ -4288,26 +4333,45 @@ async function listCrmCustomers() {
     status: String(r.fields['状态'] || '潜在'),
     address: String(r.fields['地址'] || ''),
     note: String(r.fields['备注'] || ''),
+    creator: String(r.fields['建档人'] || ''),
+    creatorName: String(r.fields['建档人姓名'] || ''),
+    editor: String(r.fields['最后编辑人'] || ''),
+    editedAt: String(r.fields['最后编辑时间'] || ''),
     createdAt: String(r.fields['创建时间'] || ''),
     updatedAt: String(r.fields['更新时间'] || ''),
   })).filter((x) => x.name);
+  if (!viewer || viewer.is_super) return list;
+  // 早期没有建档人的老数据视为共享客户，避免误伤
+  return list.filter((x) => !x.creator || x.creator === viewer.username);
+}
+async function listCrmCustomersAll() {
+  return listCrmCustomers(null);
 }
 async function saveCrmCustomer(actor, recordId, input) {
   const fields = normalizeCrmCustomer(input);
-  await ensureCrmCustomerTable();
+  await ensureCrmCustomerExtraFields();
   const rows = await lark.listRecords(TABLES.crm_customers);
   const dup = rows.find((r) => r.record_id !== recordId && String(r.fields['客户名称'] || '').trim() === fields['客户名称']);
   if (dup) throw new Error(`客户「${fields['客户名称']}」已存在`);
+  const who = (actor && (actor.display_name || actor.username)) || 'system';
   if (recordId) {
     const hit = rows.find((r) => r.record_id === recordId);
     if (!hit) throw new Error('客户不存在');
-    await lark.updateRecord(TABLES.crm_customers, recordId, { ...fields, 更新时间: nowISO() });
-    await audit(actor.username, 'crm_customer_update', fields['客户名称'], JSON.stringify(fields));
-    return { ok: true, id: recordId };
+    await lark.updateRecord(TABLES.crm_customers, recordId, { ...fields, 最后编辑人: who, 最后编辑时间: nowISO(), 更新时间: nowISO() });
+    await audit(actor && actor.username, 'crm_customer_update', fields['客户名称'], JSON.stringify(fields));
+    return { ok: true, id: recordId, editor: who };
   }
-  const created = await lark.createRecord(TABLES.crm_customers, { ...fields, 创建时间: nowISO(), 更新时间: nowISO() });
-  await audit(actor.username, 'crm_customer_create', fields['客户名称'], JSON.stringify(fields));
-  return { ok: true, id: created && created.record_id };
+  const created = await lark.createRecord(TABLES.crm_customers, {
+    ...fields,
+    建档人: (actor && actor.username) || 'system',
+    建档人姓名: who,
+    最后编辑人: who,
+    最后编辑时间: nowISO(),
+    创建时间: nowISO(),
+    更新时间: nowISO(),
+  });
+  await audit(actor && actor.username, 'crm_customer_create', fields['客户名称'], JSON.stringify(fields));
+  return { ok: true, id: created && created.record_id, creator: who };
 }
 async function deleteCrmCustomer(actor, recordId) {
   await ensureCrmCustomerTable();
@@ -4473,7 +4537,7 @@ async function deleteCrmProject(actor, recordId) {
 
 // 待跟进提醒：每个客户取最近一次跟进，若其下次跟进日期已到或已过则列入提醒
 async function crmSummary() {
-  const [customers, follows] = await Promise.all([listCrmCustomers(), listCrmFollowups()]);
+  const [customers, follows] = await Promise.all([listCrmCustomersAll(), listCrmFollowups()]);
   // 项目表读取失败不应影响客户与跟进页，这里降级为空
   const projects = await listCrmProjects().catch(() => []);
   const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
@@ -4526,10 +4590,82 @@ async function crmSummary() {
   };
 }
 
+// 客户情况汇总：全量客户 + 建档人 + 最后编辑人 + 项目数/当前阶段 + 最近与下次跟进
+// 供多人协作：任何人都能在这里二次编辑（编辑后写入最后编辑人），被编辑内容可追溯到人
+async function crmOverview() {
+  const [customers, follows] = await Promise.all([listCrmCustomersAll(), listCrmFollowups()]);
+  const projects = await listCrmProjects().catch(() => []);
+  const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
+  const latest = new Map();
+  for (const r of follows) {
+    const cur = latest.get(r.customer);
+    if (!cur || String(r.date) > String(cur.date)) latest.set(r.customer, r);
+  }
+  const byCustomer = new Map();
+  for (const p of projects) {
+    if (!byCustomer.has(p.customer)) byCustomer.set(p.customer, []);
+    byCustomer.get(p.customer).push(p);
+  }
+  const rows = customers.map((x) => {
+    const ps = byCustomer.get(x.name) || [];
+    let stage = '';
+    let best = -1;
+    for (const p of ps) {
+      if (p.stage === '已搁置') continue;
+      const i = CRM_PROJECT_STAGES.indexOf(p.stage);
+      if (i > best) { best = i; stage = p.stage; }
+    }
+    if (!stage && ps.length) stage = '已搁置';
+    const last = latest.get(x.name);
+    return {
+      id: x.id,
+      name: x.name,
+      status: x.status,
+      level: x.level,
+      owner: x.owner,
+      creator: x.creator,
+      creatorName: x.creatorName || x.creator,
+      editor: x.editor,
+      editedAt: x.editedAt,
+      createdAt: x.createdAt,
+      projectCount: ps.length,
+      stage,
+      lastFollow: last ? last.date : '',
+      nextFollow: last ? last.next : '',
+      nextStep: last ? last.nextStep : '',
+      due: !!(last && last.next && last.next <= today),
+      overdue: !!(last && last.next && last.next < today),
+    };
+  });
+  rows.sort((a, b) => {
+    if (a.due !== b.due) return a.due ? -1 : 1;
+    if (a.nextFollow !== b.nextFollow) return String(a.nextFollow || '9999').localeCompare(String(b.nextFollow || '9999'));
+    return String(a.name).localeCompare(String(b.name));
+  });
+  const byStatus = {};
+  CRM_CUSTOMER_STATUS.forEach((s) => { byStatus[s] = 0; });
+  rows.forEach((x) => { byStatus[x.status] = (byStatus[x.status] || 0) + 1; });
+  return {
+    today,
+    rows,
+    counts: {
+      customers: rows.length,
+      projects: projects.length,
+      due: rows.filter((x) => x.due).length,
+      overdue: rows.filter((x) => x.overdue).length,
+      byStatus,
+    },
+  };
+}
+
 module.exports = {
   TABLES,
   PERMISSIONS,
   ALL_PERM_KEYS,
+  ROLE_LABELS,
+  ROLE_KEYS,
+  AFFILIATION_ROLE,
+  DEFAULT_PERMS_BY_ROLE,
   SUPER_USERNAME,
   listTable,
   createRow,
@@ -4615,12 +4751,14 @@ module.exports = {
   normalizeCrmCustomer,
   normalizeCrmFollowup,
   listCrmCustomers,
+  listCrmCustomersAll,
   saveCrmCustomer,
   deleteCrmCustomer,
   listCrmFollowups,
   saveCrmFollowup,
   deleteCrmFollowup,
   crmSummary,
+  crmOverview,
   // 项目商机与阶段推进
   CRM_PROJECT_STAGES,
   CRM_PROJECT_CURRENCIES,

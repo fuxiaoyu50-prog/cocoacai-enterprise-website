@@ -298,102 +298,118 @@ const MODULES = {
   },
 };
 
+// 侧边栏结构：group 对应一级栏目（可含 subs 二级栏目），item.key 与 renderContent 的 view 对应，改名只改 label
 const NAV = [
   { key: 'notify', label: '通知', perm: null },
   { key: 'stats', label: '汇总统计', perm: 'stats' },
   {
-    group: '保税仓储明细',
-    collapsed: false,
-    items: [
-      { key: 'bonded_stock', label: '仓库库存明细', perm: 'bonded_edit' },
-      { key: 'bonded', label: '入库申请及记录', perm: 'bonded_edit' },
-      { key: 'pickup', label: '出库申请及记录', perm: 'pickup' },
+    group: '库存明细',
+    collapsed: true,
+    subs: [
+      {
+        label: '保税仓储明细',
+        perm: 'bonded_edit',
+        items: [
+          { key: 'bonded_stock', label: '仓库库存明细' },
+          { key: 'bonded', label: '入库申请及记录' },
+          { key: 'pickup', label: '出库申请及记录', perm: 'pickup' },
+        ],
+      },
+      {
+        label: '上海仓储明细',
+        perm: 'shanghai_edit',
+        items: [
+          { key: 'shanghai_stock', label: '仓库库存明细' },
+          { key: 'shanghai_in', label: '入库申请及记录' },
+          { key: 'shanghai_out', label: '出库申请及记录' },
+        ],
+      },
+      {
+        label: '其他仓库仓储明细',
+        perm: 'shanghai_edit',
+        items: [
+          { key: 'supp_stock', label: '仓库库存明细' },
+          { key: 'supp_in', label: '入库申请及记录' },
+          { key: 'supp_out', label: '出库申请及记录' },
+        ],
+      },
     ],
   },
   {
-    group: '上海仓储明细',
-    perm: 'shanghai_edit',
-    items: [
-      { key: 'shanghai_stock', label: '仓库库存明细' },
-      { key: 'shanghai_in', label: '入库申请及记录' },
-      { key: 'shanghai_out', label: '出库申请及记录' },
-    ],
-  },
-  {
-    group: '补充仓储明细',
-    perm: 'shanghai_edit',
-    items: [
-      { key: 'supp_stock', label: '仓库库存明细' },
-      { key: 'supp_in', label: '入库申请及记录' },
-      { key: 'supp_out', label: '出库申请及记录' },
-    ],
-  },
-  {
-    group: '生产使用明细',
-    collapsed: false,
+    group: '生产明细',
+    collapsed: true,
     perm: 'production',
     items: [
-      { key: 'production_records', label: '生产记录明细' },
-      { key: 'production_feed', label: '投料数据及记录' },
-      { key: 'production_out', label: '出库数据及记录' },
+      { key: 'production_feed', label: '生产使用明细' },
+      { key: 'production_records', label: '生产数据记录' },
+      { key: 'production_out', label: '生产出库记录' },
     ],
   },
   {
-    group: '销售发货管理',
-    collapsed: false,
-    items: [
-      { key: 'sales_stats', label: '销售明细记录', perm: 'sales' },
-      { key: 'sales_records', label: '销售数据及记录', perm: 'sales' },
-      { key: 'ship_apply', label: '待处理发货需求', permAny: ['ship_apply', 'ship_handle'] },
-      { key: 'ship_handle', label: '发货历史记录', perm: 'ship_handle' },
+    group: '销售与样品明细',
+    collapsed: true,
+    subs: [
+      {
+        label: '销售发货管理',
+        items: [
+          { key: 'sales_stats', label: '销售明细记录', perm: 'sales' },
+          { key: 'sales_records', label: '销售数据及记录', perm: 'sales' },
+          { key: 'ship_apply', label: '待处理发货需求', permAny: ['ship_apply', 'ship_handle'] },
+          { key: 'ship_handle', label: '发货历史记录', perm: 'ship_handle' },
+        ],
+      },
+      {
+        label: '样品发货管理',
+        perm: 'ship_handle',
+        items: [
+          { key: 'sample_stats', label: '已发样品统计数据' },
+          { key: 'sample_detail', label: '发样历史记录明细' },
+          { key: 'sample_apply', label: '发样申请' },
+        ],
+      },
     ],
   },
   {
-    group: '样品发货管理',
-    collapsed: false,
-    perm: 'ship_handle',
+    group: '客户与项目管理',
+    collapsed: true,
     items: [
-      { key: 'sample_stats', label: '已发样品统计数据' },
-      { key: 'sample_detail', label: '发样历史记录明细' },
-      { key: 'sample_apply', label: '发样申请' },
-    ],
-  },
-  { key: 'register', label: '代注册新操作员', perm: 'register' },
-  { key: 'registrations', label: '注册审批', perm: 'approve' },
-  {
-    group: '客户与跟进',
-    collapsed: false,
-    items: [
+      { key: 'crm_overview', label: '客户情况汇总', permAny: ['crm_view', 'crm_edit'] },
       { key: 'crm_customers', label: '客户档案', permAny: ['crm_view', 'crm_edit'] },
-      { key: 'crm_projects', label: '项目商机', permAny: ['crm_view', 'crm_edit'] },
+      { key: 'crm_projects', label: '项目详情', permAny: ['crm_view', 'crm_edit'] },
       { key: 'crm_followups', label: '跟进记录', permAny: ['crm_view', 'crm_edit'] },
     ],
   },
   {
-    group: '官网内容管理',
-    collapsed: false,
-    perm: 'product_edit',
-    items: [
-      { key: 'catalog_products', label: '产品中心' },
-      { key: 'catalog_series', label: '系列管理' },
+    group: '视觉与设计',
+    collapsed: true,
+    subs: [
+      {
+        label: '官网内容管理',
+        perm: 'product_edit',
+        items: [
+          { key: 'catalog_products', label: '产品中心' },
+          { key: 'catalog_series', label: '系列管理' },
+        ],
+      },
+      {
+        label: '官网商城管理',
+        perm: 'shop',
+        items: [
+          { key: 'shop_products', label: '商城商品' },
+          { key: 'shop_orders', label: '商城订单' },
+          { key: 'shop_customers', label: '商城客户' },
+        ],
+      },
     ],
   },
   {
-    group: '氧芙商城',
-    collapsed: false,
-    perm: 'shop',
-    items: [
-      { key: 'shop_products', label: '商城商品' },
-      { key: 'shop_orders', label: '商城订单' },
-      { key: 'shop_customers', label: '商城客户' },
-    ],
-  },
-  {
-    group: '设置',
-    collapsed: false,
+    group: '系统设置',
+    collapsed: true,
     items: [
       { key: 'users', label: '用户管理', perm: 'user_admin' },
       { key: 'perms', label: '权限管理', perm: 'perm_admin' },
+      { key: 'register', label: '代注册新操作员', perm: 'register' },
+      { key: 'registrations', label: '注册审批', perm: 'approve' },
       { key: 'flow_check', label: '流转核查', perm: 'stats' },
       { key: 'system', label: '系统', perm: 'audit' },
     ],
@@ -645,9 +661,25 @@ function logout() {
   document.getElementById('login-view').classList.remove('hidden');
 }
 
+// 岗位（与后端 server/data.js 的 ROLE_LABELS 保持一致；label 即注册表单「归属」的提交值）
+const ROLE_OPTIONS = [
+  { key: 'client_manager', label: '客户经理' },
+  { key: 'designer', label: '设计师' },
+  { key: 'warehouse', label: '库存管理' },
+  { key: 'production_manager', label: '生产管理' },
+  { key: 'bonded', label: '合作商操作员' },
+  { key: 'admin', label: '氧芙森林内部管理员' },
+  { key: 'super', label: '超级管理员' },
+];
+// 自助/代注册可选归属：超级管理员只能由「用户管理」指定
+const AFFILIATION_OPTIONS = ROLE_OPTIONS.filter((r) => r.key !== 'super');
+function roleTextOf(role, isSuper) {
+  if (isSuper) return '超级管理员';
+  const hit = ROLE_OPTIONS.find((r) => r.key === role);
+  return hit ? hit.label : '合作商操作员';
+}
 function roleLabel() {
-  if (state.user.is_super) return '运营管理员';
-  return state.user.role === 'admin' ? '内部管理员' : '合作商操作员';
+  return roleTextOf(state.user.role, state.user.is_super);
 }
 
 let lastUnreadAt = 0;
@@ -664,18 +696,34 @@ async function loadUnread(force) {
 }
 
 function visibleNav() {
+  const keepItem = (i) => (!i.perm || hasPerm(i.perm)) && (!i.permAny || i.permAny.some(hasPerm));
   return NAV.map((n) => {
     if (!n.group) return (!n.perm || hasPerm(n.perm)) ? n : null;
     // 分组：先看组权限，再按子项权限过滤；子项全无权限则隐藏整组
     if (n.perm && !hasPerm(n.perm)) return null;
-    const items = n.items.filter((i) => (!i.perm || hasPerm(i.perm)) && (!i.permAny || i.permAny.some(hasPerm)));
+    if (n.subs) {
+      const subs = n.subs.map((s) => {
+        if (s.perm && !hasPerm(s.perm)) return null;
+        const items = s.items.filter(keepItem);
+        if (!items.length) return null;
+        return Object.assign({}, s, { items });
+      }).filter(Boolean);
+      if (!subs.length) return null;
+      return Object.assign({}, n, { subs });
+    }
+    const items = n.items.filter(keepItem);
     if (!items.length) return null;
     return Object.assign({}, n, { items });
   }).filter(Boolean);
 }
+// 分组下的全部页面（subs 两级展开）
+function groupItemsOf(n) {
+  if (n.subs) return n.subs.reduce((acc, s) => acc.concat(s.items), []);
+  return n.items || [];
+}
 function flatNav(nav) {
   const out = [];
-  nav.forEach((n) => { if (n.group) n.items.forEach((i) => out.push(i)); else out.push(n); });
+  nav.forEach((n) => { if (n.group) groupItemsOf(n).forEach((i) => out.push(i)); else out.push(n); });
   return out;
 }
 function makeNavItem(n, isSub) {
@@ -712,7 +760,7 @@ function renderSidebar() {
   sb.innerHTML = '';
   nav.forEach((n) => {
     if (n.group) {
-      const containsCurrent = n.items.some((i) => i.key === state.view);
+      const containsCurrent = groupItemsOf(n).some((i) => i.key === state.view);
       if (groupOpen[n.group] === undefined) {
         groupOpen[n.group] = containsCurrent || !n.collapsed;
       }
@@ -726,7 +774,19 @@ function renderSidebar() {
         renderSidebar();
       };
       sb.appendChild(gd);
-      if (open) n.items.forEach((item) => sb.appendChild(makeNavItem(item, true)));
+      if (!open) return;
+      const pushItems = (items) => items.forEach((item) => sb.appendChild(makeNavItem(item, true)));
+      if (n.subs) {
+        n.subs.forEach((s) => {
+          const st = document.createElement('div');
+          st.className = 'nav-subgroup';
+          st.textContent = s.label;
+          sb.appendChild(st);
+          pushItems(s.items);
+        });
+      } else {
+        pushItems(n.items);
+      }
     } else {
       sb.appendChild(makeNavItem(n, false));
     }
@@ -811,6 +871,7 @@ function renderContent() {
     case 'shop_products': return renderShopProducts(c);
     case 'shop_orders': return renderShopOrders(c);
     case 'shop_customers': return renderShopCustomers(c);
+    case 'crm_overview': return renderCrmOverview(c);
     case 'crm_customers': return renderCrmCustomers(c);
     case 'crm_projects': return renderCrmProjects(c);
     case 'crm_followups': return renderCrmFollowups(c);
@@ -2081,7 +2142,7 @@ function mountRegisterForm(container, defaultName, onSuccess, endpoint) {
     <label>联系电话（登录账号）<input name="联系电话" type="text" required placeholder="将作为登录账号" /></label>
     <label>邮箱（找回密码用）<input name="邮箱" type="email" required placeholder="用于接收找回验证码" /></label>
     <label>设置登录密码<input name="密码" type="password" required placeholder="至少 6 位" /></label>
-    <label>归属<select name="归属" required><option value="合作商操作员">合作商操作员</option><option value="氧芙森林内部管理员">氧芙森林内部管理员</option></select></label>
+    <label>归属<select name="归属" required>${AFFILIATION_OPTIONS.map((r) => `<option value="${r.label}">${r.label}</option>`).join('')}</select></label>
   </form>
   <div class="form-actions"><button type="button" class="btn btn-primary" id="reg-submit">提交申请</button></div>
   <div id="reg-err" class="err"></div>`;
@@ -2155,19 +2216,19 @@ function renderUserForm(rows) {
   const editingId = state.userEditing;
   const editing = editingId ? rows.find((r) => r.record_id === editingId) : null;
   const f = editing ? editing.fields : {};
-  const isAdmin = f['角色'] === 'admin';
+  const curRole = f['角色'] || 'bonded';
   let html = `<div style="font-weight:600;margin-bottom:10px">${editing ? '编辑账号' : '新增账号'}</div>
     <form id="user-form-el" class="form-grid">
       <label>用户名（登录名）<input name="用户名" type="text" value="${esc(f['用户名'] || '')}" ${editing && editing.is_super ? 'disabled' : ''} /></label>
       <label>显示名<input name="显示名" type="text" value="${esc(f['显示名'] || '')}" /></label>
       <label>邮箱<input name="邮箱" type="email" value="${esc(f['邮箱'] || '')}" placeholder="用于找回密码" /></label>
-      <label>角色<select name="角色" ${editing && editing.is_super ? 'disabled' : ''}><option value="admin" ${isAdmin ? 'selected' : ''}>内部管理员（admin）</option><option value="bonded" ${!isAdmin ? 'selected' : ''}>合作商操作员（bonded）</option></select></label>
+      <label>岗位<select name="角色" ${editing && editing.is_super ? 'disabled' : ''}>${ROLE_OPTIONS.map((r) => `<option value="${r.key}" ${curRole === r.key ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
       <label>${editing ? '重设密码（留空不改）' : '登录密码'}<input name="密码" type="password" placeholder="${editing ? '留空则不修改' : '至少 6 位'}" /></label>
     </form>
     <div class="form-actions"><button class="btn btn-primary" id="user-save">${editing ? '保存修改' : '新增账号'}</button>${editing ? '<button class="btn btn-ghost" id="user-cancel">取消编辑</button>' : ''}</div><div id="user-err" class="err"></div>`;
   if (editing) {
     if (editing.is_super) {
-      html += `<div class="perm-block"><div style="font-weight:600;margin:10px 0 6px">权限</div><div class="muted">该账号为运营管理员（超级管理员），默认拥有全部权限，不可修改。</div></div>`;
+      html += `<div class="perm-block"><div style="font-weight:600;margin:10px 0 6px">权限</div><div class="muted">该账号为超级管理员，默认拥有全部权限，不可修改。</div></div>`;
     } else {
       html += `<div class="perm-block"><div style="font-weight:600;margin:10px 0 6px">权限勾选</div><div class="perm-grid" id="user-perm-group">${permGroupHtml(editing.perms || [])}</div><div class="form-actions"><button class="btn btn-primary" id="user-perm-save">保存权限</button></div></div>`;
     }
@@ -2206,7 +2267,7 @@ function renderUserList(rows) {
   for (const r of rows) {
     const f = r.fields;
     const isSelf = state.user && f['用户名'] === state.user.username;
-    const roleTxt = r.is_super ? '运营管理员' : (f['角色'] === 'admin' ? '内部管理员' : '合作商操作员');
+    const roleTxt = roleTextOf(f['角色'], r.is_super);
     html += `<tr><td>${esc(f['用户名'])}</td><td>${esc(f['显示名'])}</td><td><span class="badge">${roleTxt}</span></td><td>${esc(f['邮箱'])}</td><td class="actions"><button class="mini" data-edit="${r.record_id}">编辑 / 权限</button>`;
     if (!isSelf && !r.is_super) html += `<button class="mini danger" data-del="${r.record_id}">删除</button>`;
     else html += '<span class="muted">' + (r.is_super ? '超管' : '当前账号') + '</span>';
@@ -2225,7 +2286,7 @@ function renderUserList(rows) {
 
 // ---------- 权限管理 ----------
 async function renderPerms(c) {
-  c.innerHTML = `<h2>权限管理</h2><p class="muted" style="margin:0 0 12px">勾选决定各操作员权限。运营管理员（傅小渝）默认拥有全部权限，不在下列可编辑范围。</p><div id="perms-body" class="muted">加载中…</div>`;
+  c.innerHTML = `<h2>权限管理</h2><p class="muted" style="margin:0 0 12px">勾选决定各岗位操作员的权限，保存后即时生效。超级管理员默认拥有全部权限，不在下列可编辑范围。</p><div id="perms-body" class="muted">加载中…</div>`;
   let rows = [];
   try { rows = await api('/api/users'); } catch (e) { toast(e.message, true); }
   const box = document.getElementById('perms-body');
@@ -2234,7 +2295,7 @@ async function renderPerms(c) {
   rows.forEach((r) => {
     const card = document.createElement('div');
     card.className = 'card';
-    const roleTxt = r.is_super ? '运营管理员' : (r.fields['角色'] === 'admin' ? '内部管理员' : '合作商操作员');
+    const roleTxt = roleTextOf(r.fields['角色'], r.is_super);
     let inner = `<div style="font-weight:600;margin-bottom:8px">${esc(r.fields['显示名'] || r.fields['用户名'])} <span class="muted">（${esc(r.fields['用户名'])} · ${roleTxt}）</span></div>`;
     if (r.is_super) {
       inner += '<div class="muted">超级管理员，拥有全部权限。</div>';
@@ -4705,9 +4766,11 @@ function crmStatusBadge(s) {
   const cls = v === '已成交' ? 'badge' : v === '暂停' ? 'badge-err' : v === '跟进中' ? 'badge-warn' : 'badge';
   return `<span class="${cls}">${esc(v)}</span>`;
 }
-async function crmLoadAll() {
+// scope='own' 只取自己建档的客户（客户档案）；默认取全量（汇总页与跟进/项目选择器）
+async function crmLoadAll(scope) {
+  const custUrl = scope === 'own' ? '/api/crm/customers' : '/api/crm/customers/all';
   const [customers, followups, summary] = await Promise.all([
-    api('/api/crm/customers'), api('/api/crm/followups'), api('/api/crm/summary'),
+    api(custUrl), api('/api/crm/followups'), api('/api/crm/summary'),
   ]);
   return { customers, followups, summary };
 }
@@ -4730,11 +4793,65 @@ function crmDueHtml(summary) {
     ${due.length > 10 ? '<div class="muted" style="margin-top:6px">仅显示前 10 条，完整列表见「跟进记录」</div>' : ''}
   </div>`;
 }
+// 客户情况汇总：全量客户 + 建档人 + 最后编辑人 + 项目进度，任何有编辑权的人都能二次编辑
+async function renderCrmOverview(c) {
+  c.innerHTML = `<h2>客户情况汇总</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>全部客户与项目进度</b><span class="muted">客户档案按建档人归属，这里汇总全部客户；多人可跟进同一客户，每次修改都会记录「最后编辑人」</span></div>
+        <div class="grid-tools" id="crm-ov-tools"></div>
+      </div>
+      <div id="crm-ov-stats" class="muted"></div>
+      <div id="crm-ov-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="crm-cust-form-card"><div id="crm-cust-form-host"></div></div>`;
+  let payload;
+  try { payload = await api('/api/crm/overview'); } catch (e) {
+    document.getElementById('crm-ov-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  const rows = payload.rows || [];
+  const counts = payload.counts || {};
+  const byStatus = counts.byStatus || {};
+  const statusChips = CRM_STATUS_OPTIONS.map((s) => `<span class="crm-stage-chip">${esc(s)}<b>${byStatus[s] || 0}</b></span>`).join('');
+  document.getElementById('crm-ov-stats').innerHTML = `<div class="crm-stage-strip">${statusChips}</div>
+    <div class="muted" style="margin:8px 0 12px">共 ${counts.customers || 0} 个客户 · ${counts.projects || 0} 个项目 · 待跟进 ${counts.due || 0} 个${counts.overdue ? `（已逾期 ${counts.overdue}）` : ''}</div>`;
+  const tools = document.getElementById('crm-ov-tools');
+  if (crmCanEdit()) tools.innerHTML = '<button class="btn btn-ghost" id="crm-ov-jump">我的客户档案</button>';
+  const host = document.getElementById('crm-ov-host');
+  if (!rows.length) {
+    host.innerHTML = '<div class="empty">还没有客户，请先到「客户档案」建档</div>';
+    return;
+  }
+  host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>客户名称</th><th>建档人</th><th>状态</th><th>项目数</th><th>当前阶段</th><th>最近跟进</th><th>下次跟进</th><th>最后编辑人</th><th>操作</th></tr></thead><tbody>${rows.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b>${x.owner ? `<div class="muted" style="font-size:11px">负责人 ${esc(x.owner)}</div>` : ''}</td>
+      <td>${esc(x.creatorName || '—')}</td>
+      <td>${crmStatusBadge(x.status)}</td>
+      <td>${x.projectCount || 0}</td>
+      <td>${x.stage ? crmStageBadge(x.stage) : '<span class="muted">—</span>'}</td>
+      <td>${x.lastFollow ? esc(x.lastFollow) : '<span class="muted">未跟进</span>'}</td>
+      <td>${x.nextFollow ? `<span class="${x.overdue ? 'err' : ''}">${esc(x.nextFollow)}</span>${x.nextStep ? `<div class="muted" style="font-size:11px">${esc(x.nextStep)}</div>` : ''}` : '<span class="muted">—</span>'}</td>
+      <td>${esc(x.editor || '—')}${x.editedAt ? `<div class="muted" style="font-size:11px">${esc(String(x.editedAt).slice(0, 10))}</div>` : ''}</td>
+      <td class="actions">${crmCanEdit() ? `<button class="mini" data-edit="${esc(x.id)}">编辑</button>` : '<span class="muted">只读</span>'}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+  const jump = document.getElementById('crm-ov-jump');
+  if (jump) jump.onclick = () => { state.view = 'crm_customers'; renderApp(); };
+  host.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const all = await api('/api/crm/customers/all');
+        const hit = all.find((x) => x.id === b.dataset.edit);
+        if (!hit) { toast('客户不存在，请刷新后重试', true); return; }
+        openCrmCustomerForm(c, hit, () => renderCrmOverview(c));
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
 async function renderCrmCustomers(c) {
   c.innerHTML = `<h2>客户档案</h2>
     <div class="card">
       <div class="grid-head">
-        <div><b>客户主档</b><span class="muted">客户名称唯一；跟进情况在「跟进记录」登记，逾期与今日待跟进会在此提醒</span></div>
+        <div><b>我的客户档案</b><span class="muted">这里只显示本账号建档的客户（建档人即项目发起人，客户跟着建档人走）；跨账号协作请看「客户情况汇总」</span></div>
         <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-cust-new">＋ 新建客户</button><button class="btn btn-ghost" id="crm-cust-jump">跟进记录</button>' : ''}</div>
       </div>
       <div id="crm-cust-due"></div>
@@ -4743,7 +4860,7 @@ async function renderCrmCustomers(c) {
     <div class="card hidden" id="crm-cust-form-card"><div id="crm-cust-form-host"></div></div>
     <div class="card hidden" id="crm-follow-form-card"><div id="crm-follow-form-host"></div></div>`;
   let payload;
-  try { payload = await crmLoadAll(); } catch (e) {
+  try { payload = await crmLoadAll('own'); } catch (e) {
     document.getElementById('crm-cust-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
     return;
   }
@@ -4790,12 +4907,17 @@ async function renderCrmCustomers(c) {
     };
   });
 }
-function openCrmCustomerForm(c, customer) {
+function openCrmCustomerForm(c, customer, afterSave) {
   const x = customer || { name: '', type: '', contact: '', phone: '', email: '', source: '', level: '', owner: '', status: '潜在', address: '', note: '' };
+  const refresh = () => (afterSave ? afterSave() : renderCrmCustomers(c));
   const card = document.getElementById('crm-cust-form-card');
   const host = document.getElementById('crm-cust-form-host');
   card.classList.remove('hidden');
+  const trace = customer
+    ? `<div class="muted" style="margin:-4px 0 10px">建档人：${esc(x.creatorName || x.creator || '—')}${x.editor ? ` · 最后编辑：${esc(x.editor)}` : ''}${x.editedAt ? `（${esc(String(x.editedAt).slice(0, 10))}）` : ''}</div>`
+    : '';
   host.innerHTML = `<div class="catalog-form-title">${customer ? '编辑客户 · ' + esc(x.name) : '新建客户'}</div>
+    ${trace}
     <form class="form-grid" id="crm-cust-form">
       <label>客户名称 *<input name="客户名称" value="${esc(x.name)}" required maxlength="60" /></label>
       <label>客户类型<input name="客户类型" value="${esc(x.type)}" placeholder="如 饮品品牌 / 工厂 / 贸易商" /></label>
@@ -4818,7 +4940,7 @@ function openCrmCustomerForm(c, customer) {
     btn.disabled = true;
     try {
       await api(customer ? `/api/crm/customers/${customer.id}` : '/api/crm/customers', { method: customer ? 'PUT' : 'POST', body });
-      toast('客户已保存'); card.classList.add('hidden'); renderCrmCustomers(c);
+      toast('客户已保存'); card.classList.add('hidden'); refresh();
     } catch (e) {
       document.getElementById('crm-cust-err').textContent = e.message; btn.disabled = false;
     }
@@ -4929,7 +5051,7 @@ function crmProjectStatsHtml(rows) {
     <div class="muted" style="margin:8px 0 12px">共 ${rows.length} 个项目 · 人民币预计金额合计 ${crmMoney(cny, 'CNY')}（不含外币项目）</div>`;
 }
 async function renderCrmProjects(c) {
-  c.innerHTML = `<h2>项目商机</h2>
+  c.innerHTML = `<h2>项目详情</h2>
     <div class="card">
       <div class="grid-head">
         <div><b>项目与阶段推进</b><span class="muted">阶段：初次接触 → 需求确认 → 报价中 → 打样中 → 谈判中 → 已成交；可逐档推进、退回或标记搁置</span></div>
@@ -4942,7 +5064,7 @@ async function renderCrmProjects(c) {
   let projects = [];
   let customers = [];
   try {
-    const res = await Promise.all([api('/api/crm/projects'), api('/api/crm/customers')]);
+    const res = await Promise.all([api('/api/crm/projects'), api('/api/crm/customers/all')]);
     projects = res[0] || [];
     customers = res[1] || [];
   } catch (e) {

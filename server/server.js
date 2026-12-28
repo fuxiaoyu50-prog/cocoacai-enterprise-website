@@ -585,10 +585,23 @@ route('GET', '/api/crm/summary', h(async (req, res) => {
   if (!user) return;
   send(res, 200, await data.crmSummary());
 }));
+// 客户情况汇总：全量客户 + 建档人/最后编辑人 + 项目进度（多人协作）
+route('GET', '/api/crm/overview', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.crmOverview());
+}));
+// 客户档案：按建档人归属，只返回自己建的（超级管理员看全部）
 route('GET', '/api/crm/customers', h(async (req, res) => {
   const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
   if (!user) return;
-  send(res, 200, await data.listCrmCustomers());
+  send(res, 200, await data.listCrmCustomers(user));
+}));
+// 全量客户名单：跟进/项目表单的客户选择器与汇总页用
+route('GET', '/api/crm/customers/all', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.listCrmCustomersAll());
 }));
 route('POST', '/api/crm/customers', h(async (req, res) => {
   const user = await requirePerm(req, res, 'crm_edit');

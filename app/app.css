@@ -465,3 +465,7 @@ table tr.row-sealed td:nth-child(4) { color: #b91c1c; font-weight: 600; }
 .crm-stage-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #E1DACC; border-radius: 999px; font-size: 12px; color: #6E7A73; background: #fff; white-space: nowrap; }
 .crm-stage-chip b { color: #16211C; font-size: 13px; }
 @media (max-width: 720px) { .crm-stage-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; } }
+
+/* ---------- 侧边栏二级栏目（库存明细 / 销售与样品明细 / 视觉与设计） ---------- */
+.sidebar .nav-subgroup { padding: 10px 20px 2px 24px; font-size: 11px; color: #6b7280; letter-spacing: .06em; }
+.sidebar .nav-subgroup + .nav-item.sub { padding-left: 32px; }
