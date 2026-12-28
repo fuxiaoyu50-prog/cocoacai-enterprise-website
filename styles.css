@@ -998,6 +998,42 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
 .contact-panel { display: grid; grid-template-columns: 1.15fr .85fr; gap: 64px; align-items: stretch; }
 .contact-main h3 { color: #fff; font-size: 24px; letter-spacing: .03em; margin-bottom: 14px; }
 .contact-desc { max-width: 36em; font-size: 14px; line-height: 1.95; color: rgba(255,255,255,.72); }
+/* 索样建议：先与销售经理沟通（首屏/联系栏 与 索样弹窗 共用） */
+.contact-advice, .modal-advice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--gold);
+  background: rgba(176,141,87,.16);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.75;
+  color: #F6ECD9;
+  max-width: 40em;
+}
+.modal-advice {
+  margin: 0 0 20px;
+  background: #FBF5E8;
+  color: #7A5E2A;
+  font-size: 13px;
+  font-weight: 600;
+  border-left-color: var(--gold);
+}
+.contact-advice .advice-mark, .modal-advice .advice-mark {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
 .contact-points { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 30px; }
 .contact-points li {
   padding: 6px 14px;
