@@ -1239,72 +1239,85 @@ async function renderTableModule(c, cfg) {
   renderListLocal();
 }
 // ---------- 库存状态（在售 / 下架 / 封存） ----------
+// 规格：不同供应商的同名产品视为不同产品 → 状态按「产品名称 + 供应商」分别记录，互不影响
 const STOCK_STATUS_OPTIONS = ['在售', '下架', '封存'];
+const stockStatusKey = (name, supplier) => `${String(name || '').trim()}||${String(supplier || '').trim()}`;
 let stockStatusCache = null;
 async function loadStockStatusMap() {
   if (stockStatusCache) return stockStatusCache;
   let rows = [];
   try { rows = await api('/api/stock-status'); } catch (e) { rows = []; }
   const map = {};
-  (rows || []).forEach((r) => { if (r.name) map[r.name] = r; });
+  (rows || []).forEach((r) => { if (r.name) map[stockStatusKey(r.name, r.supplier)] = r; });
   stockStatusCache = map;
   return map;
 }
-function stockStatusInfo(map, name) {
-  return (map && map[String(name || '').trim()]) || { status: '在售', note: '' };
+function stockStatusInfo(map, name, supplier) {
+  const sup = String(supplier || '').trim();
+  const exact = map && map[stockStatusKey(name, sup)];
+  if (exact) return exact;
+  // 兼容历史数据：早期状态只按产品名称记录（无供应商），未单独设置供应商时沿用该记录
+  if (sup && map && map[stockStatusKey(name, '')]) return map[stockStatusKey(name, '')];
+  return { status: '在售', note: '', supplier: sup };
 }
-function stockStatusCell(name, map) {
-  const info = stockStatusInfo(map, name);
+function stockStatusCell(name, supplier, map) {
+  const info = stockStatusInfo(map, name, supplier);
   const cls = info.status === '封存' ? 'sealed' : info.status === '下架' ? 'off' : 'on';
-  return `<td class="stock-status-cell"><select class="stock-status-pick ${cls}" data-status-name="${esc(name)}">${STOCK_STATUS_OPTIONS.map((s) => `<option value="${s}" ${s === info.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td>`;
+  return `<td class="stock-status-cell"><select class="stock-status-pick ${cls}" data-status-name="${esc(name)}" data-status-sup="${esc(supplier || '')}">${STOCK_STATUS_OPTIONS.map((s) => `<option value="${s}" ${s === info.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td>`;
 }
-function stockNoteCell(name, map) {
-  const info = stockStatusInfo(map, name);
-  return `<td class="stock-note-cell"><input class="stock-note-input" data-note-name="${esc(name)}" value="${esc(info.note || '')}" placeholder="状态备注（如封存原因）" /></td>`;
+function stockNoteCell(name, supplier, map) {
+  const info = stockStatusInfo(map, name, supplier);
+  return `<td class="stock-note-cell"><input class="stock-note-input" data-note-name="${esc(name)}" data-note-sup="${esc(supplier || '')}" value="${esc(info.note || '')}" placeholder="状态备注（如封存原因）" /></td>`;
 }
-// 封存产品单独置顶展示：红色强调 + 备注 + 批次与合计重量
+// 封存产品单独置顶展示：红色强调 + 备注 + 批次与合计重量（按产品 + 供应商分组）
 function sealBannerHtml(items, map, unit) {
   const groups = new Map();
   for (const x of items) {
     const name = String(x.fields['产品名称'] || '').trim();
     if (!name) continue;
-    const info = stockStatusInfo(map, name);
+    const sup = String(x.fields['供应商'] || '').trim();
+    const info = stockStatusInfo(map, name, sup);
     if (info.status !== '封存') continue;
-    if (!groups.has(name)) groups.set(name, { name, note: info.note || '', batches: 0, kg: 0 });
-    const g = groups.get(name);
+    const key = stockStatusKey(name, sup);
+    if (!groups.has(key)) groups.set(key, { name, sup, note: info.note || '', batches: 0, kg: 0 });
+    const g = groups.get(key);
     g.batches += 1;
     g.kg += specQty(x.fields['产品规格'], x.qty);
   }
   if (!groups.size) return '';
   return `<div class="seal-banner">
     <div class="seal-title">封存产品（${groups.size}）· 已单独标记，出库前请确认</div>
-    <ul>${Array.from(groups.values()).map((g) => `<li><b>${esc(g.name)}</b><span class="seal-note">${esc(g.note || '未填写备注')}</span><span class="seal-meta">${g.batches} 个批次 · 合计 ${fmtNum(g.kg)}kg</span></li>`).join('')}</ul>
+    <ul>${Array.from(groups.values()).map((g) => `<li><b>${esc(g.name)}</b>${g.sup ? `<span class="seal-meta">${esc(g.sup)}</span>` : ''}<span class="seal-note">${esc(g.note || '未填写备注')}</span><span class="seal-meta">${g.batches} 个批次 · 合计 ${fmtNum(g.kg)}kg</span></li>`).join('')}</ul>
   </div>`;
 }
 function bindStockStatus(box, reload) {
-  const noteOf = (name) => {
+  const noteOf = (name, sup) => {
     let value = '';
-    box.querySelectorAll('[data-note-name]').forEach((i) => { if (i.dataset.noteName === name) value = i.value; });
+    box.querySelectorAll('[data-note-name]').forEach((i) => {
+      if (i.dataset.noteName === name && String(i.dataset.noteSup || '') === String(sup || '')) value = i.value;
+    });
     return value;
   };
-  const statusOf = (name) => {
+  const statusOf = (name, sup) => {
     let value = '在售';
-    box.querySelectorAll('[data-status-name]').forEach((s) => { if (s.dataset.statusName === name) value = s.value; });
+    box.querySelectorAll('[data-status-name]').forEach((s) => {
+      if (s.dataset.statusName === name && String(s.dataset.statusSup || '') === String(sup || '')) value = s.value;
+    });
     return value;
   };
-  const save = async (name, status, note) => {
+  const save = async (name, sup, status, note) => {
     try {
-      await api('/api/stock-status', { method: 'PUT', body: { 产品名称: name, 状态: status, 备注: note } });
+      await api('/api/stock-status', { method: 'PUT', body: { 产品名称: name, 供应商: sup || '', 状态: status, 备注: note } });
       stockStatusCache = null;
       toast('状态已保存');
       reload();
     } catch (e) { toast(e.message, true); }
   };
   box.querySelectorAll('[data-status-name]').forEach((sel) => {
-    sel.onchange = () => save(sel.dataset.statusName, sel.value, noteOf(sel.dataset.statusName));
+    sel.onchange = () => save(sel.dataset.statusName, sel.dataset.statusSup, sel.value, noteOf(sel.dataset.statusName, sel.dataset.statusSup));
   });
   box.querySelectorAll('[data-note-name]').forEach((input) => {
-    input.onchange = () => save(input.dataset.noteName, statusOf(input.dataset.noteName), input.value);
+    input.onchange = () => save(input.dataset.noteName, input.dataset.noteSup, statusOf(input.dataset.noteName, input.dataset.noteSup), input.value);
   });
 }
 
@@ -1338,7 +1351,7 @@ async function renderShanghaiStock(c) {
       while (i + n < ordered.length && String(ordered[i + n].fields['货柜号'] || '') === cur) n++;
       head = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(cur)}</td>`;
     }
-    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称'], f['供应商']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], f['供应商'], stMap)}${stockNoteCell(f['产品名称'], f['供应商'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
   box.innerHTML = sealBannerHtml(items, stMap) + html;
@@ -1367,7 +1380,7 @@ async function renderBondedStock(c) {
       while (i + n < ordered.length && String(ordered[i + n].fields['货柜号'] || '') === cur) n++;
       head = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(cur)}</td>`;
     }
-    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称'], f['供应商']).status === '封存' ? ' class="row-sealed"' : ''}>${head}<td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], f['供应商'], stMap)}${stockNoteCell(f['产品名称'], f['供应商'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
   box.innerHTML = sealBannerHtml(items, stMap) + html;
@@ -1403,7 +1416,7 @@ async function renderSuppStock(c) {
       }
       lead = `<td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(curLoc)}</td><td${n > 1 ? ` rowspan="${n}" class="merged"` : ''}>${esc(curBox)}</td>`;
     }
-    html += `<tr${stockStatusInfo(stMap, f['产品名称']).status === '封存' ? ' class="row-sealed"' : ''}>${lead}<td>${esc(f['原料原产地'] || '')}</td><td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], stMap)}${stockNoteCell(f['产品名称'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
+    html += `<tr${stockStatusInfo(stMap, f['产品名称'], f['供应商']).status === '封存' ? ' class="row-sealed"' : ''}>${lead}<td>${esc(f['原料原产地'] || '')}</td><td>${esc(f['供应商'] || '')}</td><td>${esc(f['产品名称'] || '')}</td>${stockStatusCell(f['产品名称'], f['供应商'], stMap)}${stockNoteCell(f['产品名称'], f['供应商'], stMap)}<td>${esc(f['批次号'] || '')}</td><td>${esc(f['产品规格'] || '')}</td><td>${esc(f['规格单位'] || '')}</td><td>${fmtNum(x.qty)}</td><td>${esc(f['数量单位'] || '')}</td><td>${fmtNum(specQty(f['产品规格'], x.qty))}</td><td>${esc(f['备注'] || '')}</td></tr>`;
   });
   html += '</tbody></table></div>';
   box.innerHTML = sealBannerHtml(items, stMap) + html;

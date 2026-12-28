@@ -585,7 +585,7 @@ route('PUT', '/api/stock-status', h(async (req, res) => {
   const user = await requirePerm(req, res, 'stock_status');
   if (!user) return;
   const body = await readBody(req);
-  send(res, 200, await data.saveStockStatus(user, body['产品名称'], body['状态'], body['备注']));
+  send(res, 200, await data.saveStockStatus(user, body['产品名称'], body['供应商'], body['状态'], body['备注']));
 }));
 
 // ---------- 客户档案与跟进记录 ----------

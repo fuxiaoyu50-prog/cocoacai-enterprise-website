@@ -4436,9 +4436,10 @@ async function adminDeleteWebsiteSeries(actor, recordId) {
 }
 
 // ---------- 库存状态（在售 / 下架 / 封存） ----------
-// 库存明细由出入库实时计算，没有独立行；状态按「产品名称」维度单独存表，供各仓库存明细展示与标记。
+// 库存明细由出入库实时计算，没有独立行；状态按「产品名称 + 供应商」维度单独存表，
+// 规格：不同供应商生产的同名产品视为不同产品，状态与备注各自独立，互不影响。
 const STOCK_STATUS_VALUES = ['在售', '下架', '封存'];
-const STOCK_STATUS_FIELDS = [['产品名称', 1], ['状态', 1], ['备注', 1], ['更新时间', 1]];
+const STOCK_STATUS_FIELDS = [['产品名称', 1], ['供应商', 1], ['状态', 1], ['备注', 1], ['更新时间', 1]];
 let stockStatusTablePromise = null;
 function ensureStockStatusTable() {
   if (TABLES.stock_status) return Promise.resolve(TABLES.stock_status);
@@ -4469,23 +4470,44 @@ function normalizeStockStatus(value) {
 }
 async function listStockStatus() {
   await ensureStockStatusTable();
+  await ensureStockStatusSupplierField();
   const rows = await lark.listRecords(TABLES.stock_status);
   return rows.map((r) => ({
     id: r.record_id,
     name: String(r.fields['产品名称'] || '').trim(),
+    supplier: String(r.fields['供应商'] || '').trim(),
     status: normalizeStockStatus(r.fields['状态']),
     note: String(r.fields['备注'] || ''),
     updatedAt: String(r.fields['更新时间'] || ''),
   })).filter((x) => x.name);
 }
-async function saveStockStatus(actor, name, status, note) {
+// 老表没有「供应商」列时自动补上（幂等，进程内只尝试一次）
+let stockSupplierFieldPromise = null;
+function ensureStockStatusSupplierField() {
+  if (!TABLES.stock_status) return Promise.resolve();
+  if (!stockSupplierFieldPromise) {
+    stockSupplierFieldPromise = (async () => {
+      const existing = new Set(await lark.listFields(TABLES.stock_status));
+      if (!existing.has('供应商')) await lark.createField(TABLES.stock_status, '供应商', 1);
+    })().catch((e) => {
+      stockSupplierFieldPromise = null;
+      console.error('ensure stock_status 供应商 field failed:', e.message);
+    });
+  }
+  return stockSupplierFieldPromise;
+}
+async function saveStockStatus(actor, name, supplier, status, note) {
   const product = String(name || '').trim();
   if (!product) throw new Error('请指定产品名称');
+  const sup = String(supplier === undefined || supplier === null ? '' : supplier).trim();
   const value = normalizeStockStatus(status);
   const remark = String(note === undefined || note === null ? '' : note).slice(0, 500);
   await ensureStockStatusTable();
+  await ensureStockStatusSupplierField();
   const rows = await lark.listRecords(TABLES.stock_status);
-  const hit = rows.find((r) => String(r.fields['产品名称'] || '').trim() === product);
+  // 同名不同供应商分别记录：只有产品名称与供应商都一致才算同一条
+  const hit = rows.find((r) => String(r.fields['产品名称'] || '').trim() === product
+    && String(r.fields['供应商'] || '').trim() === sup);
   if (hit) {
     await lark.updateRecord(TABLES.stock_status, hit.record_id, {
       状态: value,
@@ -4495,13 +4517,14 @@ async function saveStockStatus(actor, name, status, note) {
   } else {
     await lark.createRecord(TABLES.stock_status, {
       产品名称: product,
+      供应商: sup,
       状态: value,
       备注: remark,
       更新时间: nowISO(),
     });
   }
-  await audit(actor.username, 'stock_status', product, `${value}${remark ? ' / ' + remark : ''}`);
-  return { ok: true, name: product, status: value, note: remark };
+  await audit(actor.username, 'stock_status', `${product}${sup ? ` / ${sup}` : ''}`, `${value}${remark ? ' / ' + remark : ''}`);
+  return { ok: true, name: product, supplier: sup, status: value, note: remark };
 }
 
 // ---------- 客户档案与跟进记录 ----------

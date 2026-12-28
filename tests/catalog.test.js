@@ -103,7 +103,7 @@ test('产品图片优先使用本地上传结果，未上传时沿用静态图�
   assert.strictEqual(data.websiteProductOfRow({ record_id: 'rec789', fields: {} }).img, '');
 });
 
-test('库存状态：只允许 在售 / 下架 / 封存，按产品名称新增或更新', async () => {
+test('库存状态：只允许 在售 / 下架 / 封存，按「产品名称 + 供应商」新增或更新', async () => {
   const tableBackup = { ...data.TABLES };
   const originals = { listRecords: lark.listRecords, updateRecord: lark.updateRecord, createRecord: lark.createRecord };
   data.TABLES.stock_status = 'test-stock-status';
@@ -119,18 +119,25 @@ test('库存状态：只允许 在售 / 下架 / 封存，按产品名称新增�
     const list = await data.listStockStatus();
     assert.deepStrictEqual(list.map((x) => [x.name, x.status, x.note]), [['巴西莓浆 14%', '封存', '待复检']]);
 
-    await data.saveStockStatus({ username: 'tester' }, '巴西莓浆 14%', '下架', '暂停销售');
+    await data.saveStockStatus({ username: 'tester' }, '巴西莓浆 14%', '', '下架', '暂停销售');
     assert.strictEqual(calls.updated[0].id, 'r1');
     assert.strictEqual(calls.updated[0].fields['状态'], '下架');
     assert.strictEqual(calls.updated[0].fields['备注'], '暂停销售');
 
-    await data.saveStockStatus({ username: 'tester' }, '新品试验浆', '封存', '');
+    // 同名不同供应商视为不同产品：不会更新已有那条（供应商为空），而是新建一条
+    await data.saveStockStatus({ username: 'tester' }, '巴西莓浆 14%', '果香园', '封存', '不同供应商独立');
+    const supRow = calls.created.find((f) => f['产品名称'] === '巴西莓浆 14%' && f['供应商'] === '果香园');
+    assert.ok(supRow, '同名不同供应商应新建独立状态记录');
+    assert.strictEqual(supRow['状态'], '封存');
+    assert.strictEqual(calls.updated.length, 1, '不应更新其它供应商的状态记录');
+
+    await data.saveStockStatus({ username: 'tester' }, '新品试验浆', '', '封存', '');
     const createdRow = calls.created.find((f) => f['产品名称'] === '新品试验浆');
     assert.ok(createdRow, '新产品应新建状态记录');
     assert.strictEqual(createdRow['状态'], '封存');
 
-    await assert.rejects(() => data.saveStockStatus({ username: 'tester' }, '巴西莓浆 14%', '报废', ''), /在售 \/ 下架 \/ 封存/);
-    await assert.rejects(() => data.saveStockStatus({ username: 'tester' }, '  ', '在售', ''), /产品名称/);
+    await assert.rejects(() => data.saveStockStatus({ username: 'tester' }, '巴西莓浆 14%', '', '报废', ''), /在售 \/ 下架 \/ 封存/);
+    await assert.rejects(() => data.saveStockStatus({ username: 'tester' }, '  ', '', '在售', ''), /产品名称/);
   } finally {
     Object.assign(data.TABLES, tableBackup);
     Object.assign(lark, originals);
