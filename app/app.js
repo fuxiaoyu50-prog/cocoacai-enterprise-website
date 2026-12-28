@@ -2967,8 +2967,17 @@ function shipEditFormHtml(r) {
   const carrier = String(f['承运公司'] || '');
   const opts = ['中通', '顺丰', '京东', '蓝熊冷链', '其他']
     .map((v) => `<option value="${v}"${carrier === v ? ' selected' : ''}>${v}</option>`).join('');
-  return `<div class="ship-edit">
-    <h4 style="margin:0 0 8px">补充 / 修改物流信息</h4>
+  const isSample = f['申请类型'] === '发样';
+  return `<div class="ship-edit"${isSample ? ' data-sample="1"' : ''}>
+    <h4 style="margin:0 0 8px">${isSample ? '修改发样记录（改克重会同步调整库存）' : '补充 / 修改物流信息'}</h4>
+    ${isSample ? `<div class="form-grid">
+      <label>客户名称<input data-ship-field="客户名称" type="text" value="${esc(f['客户名称'] || '')}" /></label>
+      <label>收货信息<input data-ship-field="收货信息" type="text" value="${esc(f['收货信息'] || '')}" /></label>
+      <label>样品产品<input data-ship-field="产品名称" type="text" value="${esc(f['产品名称'] || '')}" /></label>
+      <label>样品克重（g）<input data-ship-field="数量" type="number" min="0" step="0.01" value="${esc(f['数量'] || '')}" /></label>
+      <label>单位<input data-ship-field="单位" type="text" value="g" readonly /></label>
+      <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" data-ship-raw style="width:auto" ${Number(f['折算kg']) > 0 ? '' : 'checked'} />库存外临时样（不扣库存）</label>
+    </div>` : ''}
     <div class="form-grid">
       <label>处理方式<input data-ship-field="处理方式" type="text" value="${esc(f['处理方式'] || '')}" /></label>
       <label>承运公司<select data-ship-field="承运公司"><option value="">请选择</option>${opts}</select></label>
@@ -3007,6 +3016,12 @@ function bindShipEdit(box, reload) {
       if (errEl) errEl.textContent = '';
       const body = {};
       root.querySelectorAll('[data-ship-field]').forEach((el) => { body[el.dataset.shipField] = el.value; });
+      if (root.dataset.sample === '1') {
+        // 发样记录：通知后端按新克重撤销旧扣减并重扣库存
+        body['修改样品'] = '1';
+        const raw = root.querySelector('[data-ship-raw]');
+        if (raw && raw.checked) body['不扣库存'] = '1';
+      }
       b.disabled = true;
       try {
         await api(`/api/shipping/${id}`, { method: 'PUT', body });
@@ -3018,7 +3033,7 @@ function bindShipEdit(box, reload) {
             state.shipPlaces = (state.shipPlaces || []).concat(place);
           } catch (e2) { /* 词条保存失败不阻断保存 */ }
         }
-        toast('物流信息已保存');
+        toast(root.dataset.sample === '1' ? '发样记录已修改，库存已同步' : '物流信息已保存');
         await reload();
       } catch (e) {
         if (errEl) errEl.textContent = e.message;
@@ -3941,12 +3956,13 @@ async function renderSampleDetail(c) {
     <p class="muted" style="margin:0 0 12px">样品确认并提交发样后才转入这里留档。发样不扣减主库存，仅在此单独记录。</p>
     <div class="card"><div id="sample-detail-body" class="muted">加载中…</div></div>`;
   const box = document.getElementById('sample-detail-body');
+  const reload = () => renderSampleDetail(c);
   try {
     const rows = await api('/api/shipping', { timeout: 25000 });
     const list = rows.filter((r) => r.fields['申请类型'] === '发样' && r.fields['状态'] === '已完成')
       .sort((a, b) => String(b.fields['完成时间']).localeCompare(String(a.fields['完成时间'])));
     if (!list.length) { box.innerHTML = '<div class="empty">暂无发样记录</div>'; return; }
-    let html = '<div class="table-scroll"><table><thead><tr><th>申请单号</th><th>申请时间</th><th>客户名称</th><th>产品/需求</th><th>数量</th><th>状态</th><th>承运公司</th><th>运单号</th><th>发出地点</th><th>运费</th><th>完成时间</th></tr></thead><tbody>';
+    let html = '<div class="table-scroll"><table><thead><tr><th>申请单号</th><th>申请时间</th><th>客户名称</th><th>产品/需求</th><th>数量</th><th>状态</th><th>承运公司</th><th>运单号</th><th>发出地点</th><th>运费</th><th>完成时间</th><th>操作</th></tr></thead><tbody>';
     for (const r of list) {
       const f = r.fields;
       const st = f['状态'] || '';
@@ -3965,10 +3981,13 @@ async function renderSampleDetail(c) {
         <td>${esc(f['发出地点'] || '')}</td>
         <td class="num">${Number(f['运费金额']) > 0 ? esc(fmtNum(f['运费金额'])) + ' 元' : ''}</td>
         <td class="nowrap">${esc(t2)}</td>
-      </tr>`;
+        <td class="actions">${hasPerm('ship_handle') ? `<button type="button" class="mini" data-ship-edit="${r.record_id}">修改</button>` : ''}</td>
+      </tr>
+      <tr class="detail-row hidden" id="detail-${r.record_id}"><td colspan="12">${hasPerm('ship_handle') ? shipEditFormHtml(r) : ''}</td></tr>`;
     }
     html += '</tbody></table></div>';
     box.innerHTML = html;
+    if (hasPerm('ship_handle')) bindShipEdit(box, reload);
   } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 

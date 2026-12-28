@@ -1966,6 +1966,60 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
 }
 
 // 已发货记录的物流信息补充 / 修改（承运公司、发出地点、运单号等可后续补填）
+// 撤销／恢复发样扣减产生的出库记录（按 id 在三张出库表里找）
+async function takeOutboundRecords(ids) {
+  const removed = [];
+  for (const id of ids) {
+    for (const key of ['pickup', 'shanghai_out', 'supp_out']) {
+      try {
+        const r = await lark.getRecord(TABLES[key], id);
+        if (!r) continue;
+        await lark.deleteRecord(TABLES[key], id);
+        removed.push({ key, fields: r.fields });
+        break;
+      } catch (e) { /* 不在这张表，继续找 */ }
+    }
+  }
+  return removed;
+}
+async function putBackOutboundRecords(removed) {
+  const ids = [];
+  for (const x of removed) {
+    try {
+      const r = await lark.createRecord(TABLES[x.key], x.fields);
+      if (r && r.record_id) ids.push(r.record_id);
+    } catch (e) { console.error('restore outbound failed:', e.message); }
+  }
+  return ids;
+}
+
+// 已发出样品的二次修改：改产品/克重/地点时撤销原扣减并按新值重扣，保证库存与记录一致
+async function reviseSampleDeduction(actor, rec, next) {
+  const f = rec.fields || {};
+  const oldIds = String(f['扣减出库'] || '').split(',').filter(Boolean);
+  const removed = await takeOutboundRecords(oldIds);
+  try {
+    if (next.skipDeduct || !(next.grams > 0)) {
+      return { 折算kg: 0, 扣减批次: '', 扣减出库: '' };
+    }
+    const ded = await deductSampleByKg(actor, {
+      place: next.place,
+      product: next.product,
+      grams: next.grams,
+      shipNo: f['申请单号'],
+      receiver: next.receiver || f['客户名称'] || '样品',
+    });
+    return { 折算kg: ded.kg, 扣减批次: ded.batches, 扣减出库: ded.records.map((r) => r.record_id).join(',') };
+  } catch (e) {
+    // 新值扣不动：把原出库原样恢复，记录保持修改前状态
+    const back = await putBackOutboundRecords(removed);
+    if (back.length) {
+      try { await lark.updateRecord(TABLES.shipping, rec.record_id, { 扣减出库: back.join(',') }); } catch (e2) { /* 忽略 */ }
+    }
+    throw new Error(`库存调整失败，记录未改动：${e.message}`);
+  }
+}
+
 async function updateShipFields(actor, recordId, body) {
   const rec = await lark.getRecord(TABLES.shipping, recordId);
   if (!rec) throw new Error('发货记录不存在');
@@ -1973,12 +2027,33 @@ async function updateShipFields(actor, recordId, body) {
   for (const k of ['处理方式', '承运公司', '发出地点', '运单号', '备注']) {
     if (body[k] !== undefined) f[k] = String(body[k] || '').trim();
   }
-  // 发样记录：允许补填 / 修改客户、收货信息与实际发出的样品（采购发货的客户与数量来自订单，不在此改动）
+  // 发样记录：允许二次修改客户、收货信息与实际发出的样品（采购发货的客户与数量来自订单，不在此改动）
+  let sampleNext = null;
   if (rec.fields['申请类型'] === '发样') {
     for (const k of ['客户名称', '收货信息', '产品名称', '单位']) {
       if (body[k] !== undefined) f[k] = String(body[k] || '').trim();
     }
     if (body['数量'] !== undefined && Number(body['数量']) > 0) f['数量'] = Number(body['数量']);
+    if (rec.fields['状态'] === '已完成' && body['修改样品'] === '1') {
+      const old = rec.fields;
+      const unitLc = String(f['单位'] || old['单位'] || 'g').trim().toLowerCase();
+      const qtyNow = Number(f['数量'] !== undefined ? f['数量'] : old['数量']) || 0;
+      sampleNext = {
+        product: String(f['产品名称'] || old['产品名称'] || '').trim(),
+        place: String(f['发出地点'] !== undefined ? f['发出地点'] : old['发出地点'] || '').trim(),
+        grams: /^(kg|公斤|千克)$/.test(unitLc) ? qtyNow * 1000 : qtyNow,
+        skipDeduct: String(body['不扣库存'] || '') === '1',
+        receiver: String(f['客户名称'] || old['客户名称'] || '').trim(),
+      };
+      if (!sampleNext.skipDeduct) {
+        if (!sampleNext.product) throw new Error('请选择发样产品');
+        if (!(sampleNext.grams > 0)) throw new Error('发样克重必须大于 0');
+        if (!sampleNext.place) throw new Error('请选择发出地点');
+      }
+      const dedFields = await reviseSampleDeduction(actor, rec, sampleNext);
+      await ensureShippingFields();
+      Object.assign(f, dedFields);
+    }
   }
   // 运费金额（选填）：写入后自动计入样品运费统计
   if (body['运费金额'] !== undefined && String(body['运费金额']).trim() !== '') {
