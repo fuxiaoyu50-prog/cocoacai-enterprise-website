@@ -5,6 +5,7 @@
 set -euo pipefail
 
 APP_USER="${APP_USER:-cocoacai}"
+ADMIN_USER="${ADMIN_USER:-deploy}"
 APP_ROOT="${APP_ROOT:-/srv/cocoacai}"
 SSH_PORT="${SSH_PORT:-22}"
 
@@ -47,8 +48,21 @@ ufw allow 443/tcp comment 'https'
 ufw --force enable
 ufw status verbose
 
+log "创建运维登录账号（关闭 root 直登后仍需保留可用入口）"
+if ! id -u "$ADMIN_USER" >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash "$ADMIN_USER"
+fi
+usermod -aG sudo "$ADMIN_USER"
+install -d -o "$ADMIN_USER" -g "$ADMIN_USER" -m 700 "/home/${ADMIN_USER}/.ssh"
+if [ -s /root/.ssh/authorized_keys ]; then
+  install -o "$ADMIN_USER" -g "$ADMIN_USER" -m 600 /root/.ssh/authorized_keys "/home/${ADMIN_USER}/.ssh/authorized_keys"
+fi
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$ADMIN_USER" > /etc/sudoers.d/90-cocoacai-ops
+chmod 440 /etc/sudoers.d/90-cocoacai-ops
+visudo -cf /etc/sudoers.d/90-cocoacai-ops >/dev/null || die "sudoers 校验失败"
+
 log "SSH 加固：禁用密码登录与 root 直登（务必先确认已配置密钥，否则会锁死自己）"
-if [ -s /root/.ssh/authorized_keys ] || [ -s "/home/${APP_USER}/.ssh/authorized_keys" ]; then
+if [ -s "/home/${ADMIN_USER}/.ssh/authorized_keys" ]; then
   install -d -m 755 /etc/ssh/sshd_config.d
   cat > /etc/ssh/sshd_config.d/99-cocoacai.conf <<'SSHD'
 PermitRootLogin no
