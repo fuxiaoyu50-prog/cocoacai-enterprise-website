@@ -18,6 +18,7 @@ const I18N = {
     'nav.services': '服务与定制',
     'nav.contact': '联系索样',
     'nav.quote': '联系索样',
+    'nav.workspace': '工作台',
 
     'hero.eyebrow': 'AMAZON SUPERFOOD · RAW MATERIAL SUPPLY',
     'hero.title': '甄选亚马逊雨林超级食物<br><span>巴西莓 · 针叶樱桃 · 马黛茶</span>',
@@ -25,6 +26,8 @@ const I18N = {
     'hero.cta1': '查看产品目录',
     'hero.cta2': '联系索样',
     'hero.cta.shop': '进入氧芙商城',
+    'hero.lookup.ph': '已索样？输入下单手机号查进度与运单号',
+    'hero.lookup.btn': '查询进度',
 
     'unit.year': '年',
     'unit.sku': '+',
@@ -155,6 +158,7 @@ const I18N = {
     'nav.services': 'Services',
     'nav.contact': 'Contact & Samples',
     'nav.quote': 'Contact & Samples',
+    'nav.workspace': 'Workspace',
 
     'hero.eyebrow': 'AMAZON SUPERFOOD · RAW MATERIAL SUPPLY',
     'hero.title': 'Selected Amazon Superfoods<br><span>Açaí · Acerola · Yerba Mate</span>',
@@ -162,6 +166,8 @@ const I18N = {
     'hero.cta1': 'View Catalogue',
     'hero.cta2': 'Contact & Samples',
     'hero.cta.shop': 'Enter Cocoacai Shop',
+    'hero.lookup.ph': 'Already sampled? Enter the phone number you used to track it',
+    'hero.lookup.btn': 'Track',
 
     'unit.year': ' yrs',
     'unit.sku': '+',
@@ -702,6 +708,11 @@ function applyLang(lang) {
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
     const k = el.dataset.i18nPlaceholder;
     if (t[k] !== undefined) el.placeholder = t[k];
+  });
+  // 无障碍标签（如查询输入框的 aria-label）跟随语言切换
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    const k = el.dataset.i18nAria;
+    if (t[k] !== undefined) el.setAttribute('aria-label', t[k]);
   });
 
   document.querySelectorAll('.lang-switch button').forEach(b => {

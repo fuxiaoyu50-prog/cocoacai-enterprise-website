@@ -30,10 +30,10 @@
       <a href="#business" data-i18n="nav.business">业务范围</a>
       <a href="/shop" class="nav-shop" data-i18n="nav.shop">氧芙商城</a>
       <a href="#supply" data-i18n="nav.supply">供应链与资质</a>
-      <a href="#origin" data-i18n="nav.origin">源头实景</a>
       <a href="#services" data-i18n="nav.services">服务与定制</a>
+      <a href="#origin" data-i18n="nav.origin">源头实景</a>
       <span class="nav-divider"></span>
-      <a href="/app" class="nav-cta">工作台</a>
+      <a href="/app" class="nav-cta" data-i18n="nav.workspace">工作台</a>
     </nav>
 
     <div class="header-right">
@@ -72,8 +72,8 @@
 
     <!-- 索样进度查询：首屏即可填，凭下单手机号查订单号与运单号 -->
     <form class="contact-lookup hero-lookup" action="/app/order-status.html" method="get">
-      <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" placeholder="已索样？输入下单手机号查进度与运单号" aria-label="下单手机号" />
-      <button type="submit">查询进度</button>
+      <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" data-i18n-placeholder="hero.lookup.ph" placeholder="已索样？输入下单手机号查进度与运单号" aria-label="下单手机号" data-i18n-aria="hero.lookup.ph" />
+      <button type="submit" data-i18n="hero.lookup.btn">查询进度</button>
     </form>
   </div>
 
@@ -314,45 +314,11 @@
   </div>
 </section>
 
-<!-- ============ 源头实景 ============ -->
-<section class="sec sec-dark sec-dark--alt" id="origin">
-  <div class="wrap">
-    <div class="sec-head sec-head--dark">
-      <span class="sec-index">06</span>
-      <h2 data-i18n="origin.title">源头实景</h2>
-      <span class="sec-tag" data-i18n="origin.tag">FROM PARÁ, BRAZIL</span>
-    </div>
-
-    <p class="origin-lede" data-i18n="origin.lede">种植园、加工基地、检测与包装环节实拍 —— 从枝头到成品，全流程在产地完成。</p>
-
-    <div class="origin-grid">
-      <figure class="origin-item origin-item--wide">
-        <img src="assets/origin/origin-plantation.jpg" alt="Açaí plantation in Pará, Brazil" loading="lazy">
-        <figcaption data-i18n="origin.c1">巴西帕拉州巴西莓种植园（航拍）</figcaption>
-      </figure>
-      <figure class="origin-item">
-        <img src="assets/origin/origin-plant-aerial.jpg" alt="Processing plant and warehouse" loading="lazy">
-        <figcaption data-i18n="origin.c2">加工厂与仓储基地（航拍）</figcaption>
-      </figure>
-      <figure class="origin-item">
-        <img src="assets/origin/origin-lab.jpg" alt="Laboratory quality control" loading="lazy">
-        <figcaption data-i18n="origin.c3">实验室质量检测</figcaption>
-      </figure>
-      <figure class="origin-item">
-        <img src="assets/origin/origin-packing.jpg" alt="Automated packing line" loading="lazy">
-        <figcaption data-i18n="origin.c4">自动化包装线</figcaption>
-      </figure>
-    </div>
-
-    <p class="origin-note" data-i18n="origin.note">* 图片为产地实拍，画面中涉及第三方标识的部分已作模糊处理。</p>
-  </div>
-</section>
-
 <!-- ============ 服务与定制 ============ -->
 <section class="sec sec-alt" id="services">
   <div class="wrap">
     <div class="sec-head">
-      <span class="sec-index">07</span>
+      <span class="sec-index">06</span>
       <h2 data-i18n="svc.title">服务与定制</h2>
       <span class="sec-tag" data-i18n="svc.tag">B2B SERVICES</span>
     </div>
@@ -395,6 +361,40 @@
   </div>
 </section>
 
+<!-- ============ 源头实景 ============ -->
+<section class="sec sec-dark sec-dark--alt" id="origin">
+  <div class="wrap">
+    <div class="sec-head sec-head--dark">
+      <span class="sec-index">07</span>
+      <h2 data-i18n="origin.title">源头实景</h2>
+      <span class="sec-tag" data-i18n="origin.tag">FROM PARÁ, BRAZIL</span>
+    </div>
+
+    <p class="origin-lede" data-i18n="origin.lede">种植园、加工基地、检测与包装环节实拍 —— 从枝头到成品，全流程在产地完成。</p>
+
+    <div class="origin-grid">
+      <figure class="origin-item origin-item--wide">
+        <img src="assets/origin/origin-plantation.jpg" alt="Açaí plantation in Pará, Brazil" loading="lazy">
+        <figcaption data-i18n="origin.c1">巴西帕拉州巴西莓种植园（航拍）</figcaption>
+      </figure>
+      <figure class="origin-item">
+        <img src="assets/origin/origin-plant-aerial.jpg" alt="Processing plant and warehouse" loading="lazy">
+        <figcaption data-i18n="origin.c2">加工厂与仓储基地（航拍）</figcaption>
+      </figure>
+      <figure class="origin-item">
+        <img src="assets/origin/origin-lab.jpg" alt="Laboratory quality control" loading="lazy">
+        <figcaption data-i18n="origin.c3">实验室质量检测</figcaption>
+      </figure>
+      <figure class="origin-item">
+        <img src="assets/origin/origin-packing.jpg" alt="Automated packing line" loading="lazy">
+        <figcaption data-i18n="origin.c4">自动化包装线</figcaption>
+      </figure>
+    </div>
+
+    <p class="origin-note" data-i18n="origin.note">* 图片为产地实拍，画面中涉及第三方标识的部分已作模糊处理。</p>
+  </div>
+</section>
+
 <!-- ============ 页脚 ============ -->
 <footer class="site-footer">
   <div class="wrap footer-top">
@@ -416,8 +416,8 @@
         <h4 data-i18n="footer.c2">公司</h4>
         <a href="#about" data-i18n="nav.about">关于我们</a>
         <a href="#supply" data-i18n="nav.supply">供应链与资质</a>
-        <a href="#origin" data-i18n="nav.origin">源头实景</a>
         <a href="#services" data-i18n="nav.services">服务与定制</a>
+        <a href="#origin" data-i18n="nav.origin">源头实景</a>
         <a href="#contact" data-i18n="nav.contact">联系我们</a>
       </div>
       <div>

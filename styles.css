@@ -256,7 +256,9 @@ svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width:
   font-weight: 300;
 }
 
-.hero-cta { display: flex; gap: 12px; margin-top: 40px; flex-wrap: wrap; }
+.hero-cta { display: flex; gap: 12px; margin-top: 40px; flex-wrap: wrap; width: min(100%, 480px); }
+/* 三个按钮等分同一行宽，与下方查询表单左右边缘对齐 */
+.hero-cta .btn { flex: 1 1 0; min-width: 0; padding: 0 14px; }
 
 .hero-facts {
   position: absolute;
@@ -1040,8 +1042,10 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
   transition: background .2s ease, color .2s ease;
 }
 .contact-lookup button:hover { background: #d8b46a; color: #0a1f17; }
-/* 首屏内的查询表单：位置更靠上、与 CTA 按钮留一点间距 */
-.hero-lookup { margin-top: 22px; max-width: 480px; }
+/* 首屏内的查询表单：与上方按钮组同宽（左右边缘对齐）、同高（46px） */
+.hero-lookup { margin-top: 22px; width: min(100%, 480px); max-width: none; align-items: stretch; }
+.hero-lookup input { flex: 1 1 auto; height: 46px; padding: 0 16px; }
+.hero-lookup button { flex: 0 0 auto; height: 46px; padding: 0 24px; }
 @media (max-width: 560px) {
   .hero-lookup { flex-direction: column; align-items: stretch; max-width: none; }
   .hero-lookup input,
