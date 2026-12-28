@@ -1021,6 +1021,13 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
   font-weight: 600;
   border-left-color: var(--gold);
 }
+.contact-advice .advice-tel {
+  display: block;
+  margin-top: 6px;
+  font-weight: 500;
+  color: #F1E7D6;
+  letter-spacing: .01em;
+}
 .contact-advice .advice-mark, .modal-advice .advice-mark {
   flex: 0 0 auto;
   width: 18px;
