@@ -2713,6 +2713,20 @@ function bindProcessPanels(box, reload) {
         toast(alreadyDone ? '已保存，未填完的信息仍会红字提醒' : (isSample ? '发样已完成，已转入发样历史记录' : '发货已完成，已转入发货历史记录'));
         await reload();
       } catch (e) {
+        // 发样扣库存较慢（要写库存与留痕），网关可能先超时但服务端已处理完成：
+        // 此时轮询记录状态，已完成就按成功处理，避免重复提交与「假失败」
+        if (isSample && !alreadyDone) {
+          let done = false;
+          for (let i = 0; i < 6 && !done; i += 1) {
+            await new Promise((r) => setTimeout(r, 5000));
+            try {
+              const ships = await api('/api/shipping');
+              const hit = (ships || []).find((r) => r.record_id === id);
+              if (hit && hit.fields['状态'] === '已完成') done = true;
+            } catch (e2) { /* 继续轮询 */ }
+          }
+          if (done) { toast('发样已完成（系统处理较慢，已自动确认）'); reload(); return; }
+        }
         if (err) err.textContent = e.message;
         else toast(e.message, true);
         b.disabled = false;
