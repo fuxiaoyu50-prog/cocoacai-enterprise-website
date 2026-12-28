@@ -120,8 +120,8 @@
         </ul>
 
         <div class="contact-actions">
-          <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-i18n="contact.cta">填写联系索样单</a>
-          <a href="/app/order-status.html" class="contact-status-link" data-i18n="contact.status">查询样品进度 →</a>
+          <a href="/app/order.html?type=sample" class="btn btn-gold btn-lg" data-open="m-sample" data-i18n="contact.cta">填写联系索样单</a>
+          <a href="/app/order-status.html" class="contact-status-link" data-open="m-track" data-i18n="contact.status">查询样品进度 →</a>
         </div>
         <p class="contact-note" data-i18n="contact.note">索样、咨询与商务合作统一通过联系索样单提交，信息将直接进入销售跟进流程。</p>
       </div>
@@ -433,6 +433,97 @@
     <p class="footer-note" data-i18n="footer.note">图片与资料版权归氧芙森林所有，未经许可请勿转载。</p>
   </div>
 </footer>
+
+  <!-- ============ 弹窗：索样申请 / 进度查询（均不跳转，当前页弹出） ============ -->
+  <div class="modal-mask hidden" id="m-sample" role="dialog" aria-modal="true" aria-labelledby="m-sample-title">
+    <div class="modal">
+      <button type="button" class="modal-x" data-close aria-label="关闭">×</button>
+      <p class="modal-kicker" data-i18n="sample.kicker">SAMPLE REQUEST</p>
+      <h3 class="modal-title" id="m-sample-title" data-i18n="sample.title">填写联系索样单</h3>
+      <p class="modal-sub" data-i18n="sample.sub">提交后销售经理将在 1 个工作日内与您确认样品与运费。</p>
+
+      <form id="sample-form" novalidate>
+        <div class="m-grid">
+          <label class="m-field">
+            <span data-i18n="sample.manager">服务销售经理</span>
+            <input id="s-manager" type="text" placeholder="选填" data-i18n-placeholder="sample.manager.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="sample.purpose">用途 *</span>
+            <input id="s-purpose" type="text" placeholder="如：测试 / 生产 / 打样" data-i18n-placeholder="sample.purpose.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="sample.company">品牌 / 公司名称 *</span>
+            <input id="s-company" type="text" placeholder="请输入品牌或公司名称" data-i18n-placeholder="sample.company.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="sample.receiver">收货人姓名 *</span>
+            <input id="s-receiver" type="text" placeholder="请输入收货人姓名" data-i18n-placeholder="sample.receiver.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="sample.phone">联系电话 *</span>
+            <input id="s-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" data-i18n-placeholder="track.phone.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="sample.captcha">验证码 *</span>
+            <span class="m-cap-row">
+              <input id="s-captcha" type="text" inputmode="numeric" maxlength="4" placeholder="4 位数字" data-i18n-placeholder="sample.captcha.ph" />
+              <span class="m-cap" id="s-capimg">加载中</span>
+            </span>
+          </label>
+          <label class="m-field m-full">
+            <span data-i18n="sample.note">需求概述 *</span>
+            <textarea id="s-note" rows="3" placeholder="请说明需要的样品、规格或数量" data-i18n-placeholder="sample.note.ph"></textarea>
+          </label>
+          <label class="m-field m-full">
+            <span data-i18n="sample.address">收货地址 *</span>
+            <textarea id="s-address" rows="2" placeholder="省 / 市 / 区 及详细地址" data-i18n-placeholder="sample.address.ph"></textarea>
+          </label>
+        </div>
+        <p class="m-err" id="sample-err"></p>
+        <button type="submit" class="btn btn-gold m-submit" id="sample-btn" data-i18n="sample.submit">提交申请</button>
+        <p class="m-hint" data-i18n="sample.hint">首次索样样品免费，运费到付；我们不会将您的信息用于其他用途。</p>
+      </form>
+
+      <div class="m-done hidden" id="sample-done">
+        <div class="m-check">✓</div>
+        <h4 data-i18n="sample.doneTitle">提交成功</h4>
+        <p data-i18n="sample.doneText">我们已收到您的申请，工作人员会尽快与您联系。</p>
+        <p class="m-no"><span data-i18n="sample.orderNo">订单号</span>：<strong id="sample-no"></strong></p>
+        <p class="m-hint" data-i18n="sample.doneTip">请留存订单号；之后凭下单手机号即可随时查询订单号、发货状态与运单号。</p>
+        <div class="m-actions">
+          <button type="button" class="btn btn-gold" id="sample-to-track" data-i18n="sample.track">查询进度</button>
+          <button type="button" class="btn btn-ghost" data-close data-i18n="sample.close">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="m-track" role="dialog" aria-modal="true" aria-labelledby="m-track-title">
+    <div class="modal">
+      <button type="button" class="modal-x" data-close aria-label="关闭">×</button>
+      <p class="modal-kicker" data-i18n="track.kicker">SAMPLE PROGRESS</p>
+      <h3 class="modal-title" id="m-track-title" data-i18n="track.title">查询样品进度</h3>
+      <p class="modal-sub" data-i18n="track.sub">输入下单手机号即可查询订单号与发货进度，无需记住订单号。</p>
+
+      <form id="track-form" novalidate>
+        <div class="m-grid">
+          <label class="m-field">
+            <span data-i18n="track.phone">下单手机号 *</span>
+            <input id="t-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" data-i18n-placeholder="track.phone.ph" />
+          </label>
+          <label class="m-field">
+            <span data-i18n="track.no">订单号（选填）</span>
+            <input id="t-no" type="text" placeholder="留空则列出全部订单" data-i18n-placeholder="track.no.ph" />
+          </label>
+        </div>
+        <p class="m-err" id="track-err"></p>
+        <button type="submit" class="btn btn-gold m-submit" id="track-btn" data-i18n="track.btn">查询</button>
+      </form>
+
+      <div class="m-result hidden" id="track-result"></div>
+    </div>
+  </div>
 
 <script src="script.js"></script>
 </body>

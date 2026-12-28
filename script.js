@@ -29,6 +29,69 @@ const I18N = {
     'hero.lookup.ph': '已索样？输入下单手机号查进度与运单号',
     'hero.lookup.btn': '查询进度',
 
+    'sample.kicker': 'SAMPLE REQUEST',
+    'sample.title': '填写联系索样单',
+    'sample.sub': '提交后销售经理将在 1 个工作日内与您确认样品与运费。',
+    'sample.manager': '服务销售经理',
+    'sample.manager.ph': '选填',
+    'sample.purpose': '用途 *',
+    'sample.purpose.ph': '如：测试 / 生产 / 打样',
+    'sample.company': '品牌 / 公司名称 *',
+    'sample.company.ph': '请输入品牌或公司名称',
+    'sample.receiver': '收货人姓名 *',
+    'sample.receiver.ph': '请输入收货人姓名',
+    'sample.phone': '联系电话 *',
+    'sample.captcha': '验证码 *',
+    'sample.captcha.ph': '4 位数字',
+    'sample.note': '需求概述 *',
+    'sample.note.ph': '请说明需要的样品、规格或数量',
+    'sample.address': '收货地址 *',
+    'sample.address.ph': '省 / 市 / 区 及详细地址',
+    'sample.submit': '提交申请',
+    'sample.submitting': '提交中…',
+    'sample.hint': '首次索样样品免费，运费到付；我们不会将您的信息用于其他用途。',
+    'sample.doneTitle': '提交成功',
+    'sample.doneText': '我们已收到您的申请，工作人员会尽快与您联系。',
+    'sample.orderNo': '订单号',
+    'sample.doneTip': '请留存订单号；之后凭下单手机号即可随时查询订单号、发货状态与运单号。',
+    'sample.track': '查询进度',
+    'sample.close': '关闭',
+    'sample.errNote': '请填写需求概述',
+    'sample.errRequired': '请完整填写：用途、品牌/公司、收货人、电话、收货地址、验证码',
+    'sample.errFail': '提交失败，请稍后重试',
+    'sample.netErr': '网络异常，请检查网络后重试',
+
+    'track.kicker': 'SAMPLE PROGRESS',
+    'track.title': '查询样品进度',
+    'track.sub': '输入下单手机号即可查询订单号与发货进度，无需记住订单号。',
+    'track.phone': '下单手机号 *',
+    'track.phone.ph': '11 位手机号',
+    'track.no': '订单号（选填）',
+    'track.no.ph': '留空则列出全部订单',
+    'track.btn': '查询',
+    'track.querying': '查询中…',
+    'track.errPhone': '请输入正确的 11 位手机号',
+    'track.empty': '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。',
+    'track.emptyNo': '没有查到这个订单号，请核对后重试，或留空订单号查看全部订单。',
+    'track.count': '共 {n} 个订单',
+    'track.f.type': '订单类型',
+    'track.f.need': '样品需求',
+    'track.f.qty': '数量',
+    'track.f.receiver': '收货人',
+    'track.f.submit': '提交时间',
+    'track.f.carrier': '承运公司',
+    'track.f.waybill': '运单号',
+    'track.f.place': '发出地点',
+    'track.f.shipTime': '发货时间',
+    'track.st.pending': '已提交，待处理',
+    'track.st.ok': '备货中',
+    'track.st.done': '已发货',
+    'track.st.cancel': '已取消',
+    'track.tipPending': '订单已收到，工作人员将尽快与您确认样品与运费。',
+    'track.tipOk': '已备货，等待发出；填写运单号后这里会显示运单信息。',
+    'track.tipCancel': '该订单已取消，如有疑问请联系销售人员。',
+    'track.netErr': '网络异常，请稍后重试',
+
     'unit.year': '年',
     'unit.sku': '+',
     'fact.1': '专注巴西莓产业',
@@ -168,6 +231,69 @@ const I18N = {
     'hero.cta.shop': 'Enter Cocoacai Shop',
     'hero.lookup.ph': 'Already sampled? Enter the phone number you used to track it',
     'hero.lookup.btn': 'Track',
+
+    'sample.kicker': 'SAMPLE REQUEST',
+    'sample.title': 'Request a sample',
+    'sample.sub': 'Your account manager will confirm samples and freight within one business day.',
+    'sample.manager': 'Account manager',
+    'sample.manager.ph': 'Optional',
+    'sample.purpose': 'Application *',
+    'sample.purpose.ph': 'e.g. R&D / production / prototyping',
+    'sample.company': 'Brand / Company *',
+    'sample.company.ph': 'Brand or company name',
+    'sample.receiver': 'Recipient name *',
+    'sample.receiver.ph': 'Who receives the parcel',
+    'sample.phone': 'Phone *',
+    'sample.captcha': 'Verification code *',
+    'sample.captcha.ph': '4 digits',
+    'sample.note': 'What you need *',
+    'sample.note.ph': 'Samples, specs or quantity you need',
+    'sample.address': 'Shipping address *',
+    'sample.address.ph': 'Province / city / district and street',
+    'sample.submit': 'Submit request',
+    'sample.submitting': 'Submitting…',
+    'sample.hint': 'First sample is free, freight collect. Your details are used only for this request.',
+    'sample.doneTitle': 'Request received',
+    'sample.doneText': 'We have received your request and will contact you shortly.',
+    'sample.orderNo': 'Order no.',
+    'sample.doneTip': 'Keep the order number; you can also track it any time with your phone number.',
+    'sample.track': 'Track progress',
+    'sample.close': 'Close',
+    'sample.errNote': 'Please describe what you need',
+    'sample.errRequired': 'Please complete: application, brand/company, recipient, phone, address and code',
+    'sample.errFail': 'Submission failed, please try again later',
+    'sample.netErr': 'Network error, please try again later',
+
+    'track.kicker': 'SAMPLE PROGRESS',
+    'track.title': 'Track your sample',
+    'track.sub': 'Enter the phone number you used when requesting — no order number needed.',
+    'track.phone': 'Phone used *',
+    'track.phone.ph': '11-digit mobile number',
+    'track.no': 'Order no. (optional)',
+    'track.no.ph': 'Leave blank to list all orders',
+    'track.btn': 'Track',
+    'track.querying': 'Searching…',
+    'track.errPhone': 'Please enter a valid 11-digit mobile number',
+    'track.empty': 'No orders found for this number. Please check the number used when submitting.',
+    'track.emptyNo': 'No order matches this number. Check it, or leave it blank to list all orders.',
+    'track.count': '{n} order(s)',
+    'track.f.type': 'Type',
+    'track.f.need': 'Sample',
+    'track.f.qty': 'Quantity',
+    'track.f.receiver': 'Recipient',
+    'track.f.submit': 'Submitted',
+    'track.f.carrier': 'Carrier',
+    'track.f.waybill': 'Tracking no.',
+    'track.f.place': 'Dispatched from',
+    'track.f.shipTime': 'Shipped at',
+    'track.st.pending': 'Submitted, pending',
+    'track.st.ok': 'Preparing',
+    'track.st.done': 'Shipped',
+    'track.st.cancel': 'Cancelled',
+    'track.tipPending': 'Order received — we will confirm samples and freight shortly.',
+    'track.tipOk': 'Packed and waiting for pickup; carrier and tracking number appear here once shipped.',
+    'track.tipCancel': 'This order was cancelled. Contact your account manager if you need help.',
+    'track.netErr': 'Network error, please try again later',
 
     'unit.year': ' yrs',
     'unit.sku': '+',
@@ -795,3 +921,248 @@ function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+/* ---------------- 弹窗：索样申请 / 样品进度查询（当前页弹出，不跳转） ---------------- */
+const SAMPLE_PROFILE_KEY = 'cocoacai_customer_profile';
+const SAMPLE_OPENID_KEY = 'cocoacai_openid';
+const ORDER_STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已取消': 'st-cancel' };
+const ORDER_STATE_KEY = { '待处理': 'pending', '已确认': 'ok', '已发货': 'done', '已取消': 'cancel' };
+let sampleCaptchaId = '';
+
+function tOf(key, fallback) {
+  const dict = I18N[currentLang] || I18N.zh;
+  if (dict[key] !== undefined) return dict[key];
+  return fallback === undefined ? key : fallback;
+}
+const $id = (id) => document.getElementById(id);
+function escapeHtml(s) {
+  return String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function shortTime(v) { return v ? String(v).slice(0, 16).replace('T', ' ') : ''; }
+
+function loadSampleCaptcha() {
+  const box = $id('s-capimg');
+  if (!box) return;
+  box.textContent = '…';
+  fetch('/api/public/captcha')
+    .then((r) => r.json())
+    .then((d) => {
+      sampleCaptchaId = d.id || '';
+      box.innerHTML = d.svg || '';
+    })
+    .catch(() => { box.textContent = '点击重试'; });
+}
+
+const SAMPLE_PROFILE_MAP = [
+  ['s-manager', 'sales-manager'], ['s-purpose', 'purpose'], ['s-company', 'company'],
+  ['s-receiver', 'receiver'], ['s-phone', 'phone'], ['s-address', 'address'],
+];
+function fillSampleProfile() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(SAMPLE_PROFILE_KEY) || 'null'); } catch (e) { p = null; }
+  if (!p) return;
+  SAMPLE_PROFILE_MAP.forEach(([id, key]) => {
+    const input = $id(id);
+    if (input && p[key] && !input.value) input.value = p[key];
+  });
+}
+function saveSampleProfile() {
+  const p = {};
+  SAMPLE_PROFILE_MAP.forEach(([id, key]) => {
+    const input = $id(id);
+    if (input) p[key] = input.value.trim();
+  });
+  try { localStorage.setItem(SAMPLE_PROFILE_KEY, JSON.stringify(p)); } catch (e) { /* 隐私模式忽略 */ }
+}
+
+function openModal(id) {
+  const mask = $id(id);
+  if (!mask) return;
+  mask.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+  if (id === 'm-sample') {
+    $id('sample-form').classList.remove('hidden');
+    $id('sample-done').classList.add('hidden');
+    $id('sample-err').textContent = '';
+    fillSampleProfile();
+    loadSampleCaptcha();
+  }
+  const focusable = mask.querySelector('input:not([type="hidden"]), textarea');
+  if (focusable) setTimeout(() => focusable.focus({ preventScroll: true }), 60);
+}
+function closeModal(mask) {
+  if (!mask) return;
+  mask.classList.add('hidden');
+  if (!document.querySelector('.modal-mask:not(.hidden)')) document.body.classList.remove('modal-open');
+}
+function openTrack(phone) {
+  openModal('m-track');
+  const input = $id('t-phone');
+  const val = String(phone || '').replace(/\D/g, '').slice(0, 11);
+  if (val) input.value = val;
+  if (input.value) submitTrack();
+}
+
+async function submitSample(e) {
+  e.preventDefault();
+  const err = $id('sample-err');
+  const btn = $id('sample-btn');
+  err.textContent = '';
+  const note = $id('s-note').value.trim();
+  if (!note) { err.textContent = tOf('sample.errNote'); return; }
+  const required = ['s-purpose', 's-company', 's-receiver', 's-phone', 's-address', 's-captcha'];
+  if (required.some((id) => !$id(id).value.trim())) { err.textContent = tOf('sample.errRequired'); return; }
+
+  const body = {
+    '订单类型': '样品',
+    '样品说明': note,
+    '服务销售经理': $id('s-manager').value.trim(),
+    '用途': $id('s-purpose').value.trim(),
+    '品牌公司': $id('s-company').value.trim(),
+    '收货人': $id('s-receiver').value.trim(),
+    '联系电话': $id('s-phone').value.trim(),
+    '收货地址': $id('s-address').value.trim(),
+    captcha_id: sampleCaptchaId,
+    captcha_code: $id('s-captcha').value.trim(),
+    openid: (() => { try { return localStorage.getItem(SAMPLE_OPENID_KEY) || ''; } catch (ex) { return ''; } })(),
+  };
+
+  btn.disabled = true;
+  btn.textContent = tOf('sample.submitting');
+  try {
+    const r = await fetch('/api/public/order', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || tOf('sample.errFail'));
+    $id('sample-no').textContent = d['订单号'] || '';
+    saveSampleProfile();
+    $id('sample-form').classList.add('hidden');
+    $id('sample-done').classList.remove('hidden');
+  } catch (ex) {
+    err.textContent = ex.message || tOf('sample.netErr');
+    $id('s-captcha').value = '';
+    loadSampleCaptcha();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = tOf('sample.submit');
+  }
+}
+
+function trackRow(labelKey, value) {
+  if (!value) return '';
+  return `<div class="m-row"><span class="m-label">${tOf(labelKey)}</span><span class="m-value">${escapeHtml(value)}</span></div>`;
+}
+function trackCard(d) {
+  const state = d['状态'] || '';
+  const cls = ORDER_STATE_CLASS[state] || 'st-pending';
+  const stKey = ORDER_STATE_KEY[state];
+  const need = d['产品名称'] || d['样品说明'] || '';
+  const qty = d['数量'] ? `${d['数量']}${d['单位'] || ''}` : '';
+  let html = '<div class="m-card">';
+  html += `<div class="m-head"><strong>${escapeHtml(d['订单号'] || '')}</strong><span class="m-badge ${cls}">${escapeHtml(stKey ? tOf('track.st.' + stKey) : state)}</span></div>`;
+  html += trackRow('track.f.type', d['订单类型']);
+  html += trackRow('track.f.need', need);
+  html += trackRow('track.f.qty', qty);
+  html += trackRow('track.f.receiver', d['收货人']);
+  html += trackRow('track.f.submit', shortTime(d['提交时间']));
+  if (d['运单号'] || d['承运公司']) {
+    html += '<div class="m-sep"></div>';
+    html += trackRow('track.f.carrier', d['承运公司']);
+    html += trackRow('track.f.waybill', d['运单号']);
+    html += trackRow('track.f.place', d['发出地点']);
+    html += trackRow('track.f.shipTime', shortTime(d['发货时间']));
+  } else if (state === '已确认') {
+    html += `<p class="m-tip-sm">${tOf('track.tipOk')}</p>`;
+  } else if (state === '待处理') {
+    html += `<p class="m-tip-sm">${tOf('track.tipPending')}</p>`;
+  } else if (state === '已取消') {
+    html += `<p class="m-tip-sm">${tOf('track.tipCancel')}</p>`;
+  }
+  return `${html}</div>`;
+}
+
+async function submitTrack(e) {
+  if (e) e.preventDefault();
+  const err = $id('track-err');
+  const box = $id('track-result');
+  const btn = $id('track-btn');
+  const phone = $id('t-phone').value.trim();
+  const orderNo = $id('t-no').value.trim();
+  err.textContent = '';
+  if (!/^1[3-9]\d{9}$/.test(phone)) { err.textContent = tOf('track.errPhone'); return; }
+
+  const origin = tOf('track.btn');
+  btn.disabled = true;
+  btn.textContent = tOf('track.querying');
+  try {
+    const r = await fetch('/api/public/my-orders?phone=' + encodeURIComponent(phone));
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || tOf('track.netErr'));
+    let list = d.orders || [];
+    if (orderNo) list = list.filter((x) => String(x['订单号'] || '').indexOf(orderNo) >= 0);
+    box.classList.remove('hidden');
+    if (!list.length) {
+      box.innerHTML = `<p class="m-tip-sm">${orderNo ? tOf('track.emptyNo') : tOf('track.empty')}</p>`;
+      return;
+    }
+    box.innerHTML = `<p class="m-count">${tOf('track.count').replace('{n}', String(list.length))}</p>` + list.map(trackCard).join('');
+  } catch (ex) {
+    err.textContent = ex.message || tOf('track.netErr');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origin;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const sampleForm = $id('sample-form');
+  if (sampleForm) sampleForm.addEventListener('submit', submitSample);
+  const trackForm = $id('track-form');
+  if (trackForm) trackForm.addEventListener('submit', submitTrack);
+
+  const cap = $id('s-capimg');
+  if (cap) cap.addEventListener('click', loadSampleCaptcha);
+  [['s-phone', 11], ['s-captcha', 4], ['t-phone', 11]].forEach(([id, len]) => {
+    const input = $id(id);
+    if (input) input.addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, len); });
+  });
+
+  const toTrack = $id('sample-to-track');
+  if (toTrack) toTrack.addEventListener('click', () => {
+    closeModal($id('m-sample'));
+    openTrack($id('s-phone').value);
+  });
+
+  // 首屏查询框：原本跳转查询页，现在改为弹窗内查询
+  const heroForm = document.querySelector('.hero-lookup');
+  if (heroForm) heroForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = heroForm.querySelector('input[name="phone"]');
+    openTrack(input ? input.value : '');
+  });
+
+  // 所有 [data-open] 入口（联系索样单 / 查询样品进度）改为当前页弹窗
+  document.addEventListener('click', (e) => {
+    const opener = e.target.closest('[data-open]');
+    if (opener) {
+      e.preventDefault();
+      openModal(opener.dataset.open);
+      return;
+    }
+    const closer = e.target.closest('[data-close]');
+    if (closer) {
+      e.preventDefault();
+      closeModal(closer.closest('.modal-mask'));
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains('modal-mask')) closeModal(e.target);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('.modal-mask:not(.hidden)').forEach((mask) => closeModal(mask));
+  });
+});
