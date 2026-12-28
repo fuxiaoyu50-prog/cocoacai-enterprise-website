@@ -490,3 +490,5 @@ td.addr-wide { max-width: 360px; }
 .field-label .sample-extra-toggle { margin-left: 8px; padding: 2px 8px; font-size: 11px; vertical-align: middle; }
 .sample-extra-hint { font-size: 12px; color: #b45309; line-height: 1.6; }
 .sample-extra-hint.hidden { display: none; }
+.sample-convert { padding: 8px 12px; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; font-size: 13px; color: #0f766e; }
+.sample-convert .muted { font-size: 12px; margin-top: 2px; }

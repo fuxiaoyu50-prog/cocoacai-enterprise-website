@@ -2389,9 +2389,9 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
         <div class="sample-extra-hint muted hidden">临时样不受库存限制：可直接填写产品名称与单位，提交后照常记入发样历史。</div>
         <div data-prod-chips-wrap></div>
       </div>
-      <label>数量<input name="数量" type="number" min="0" step="0.01" value="${esc(sQty)}" placeholder="如 2" /></label>
-      <label>单位<input name="单位" class="chip-value" value="${esc(sUnit)}" readonly placeholder="随所选产品库存自动带出" /></label>
-      <div class="sales-col-span" data-unit-chips-wrap></div>
+      <label>样品克重（g）<input name="数量" type="number" min="0" step="0.01" value="${esc(sQty)}" placeholder="如 20" /><span class="muted">按克填写，自动折算 kg 并扣减库存</span></label>
+      <label>单位<input name="单位" class="chip-value" value="g" readonly /></label>
+      <div class="sales-col-span" data-convert-hint-wrap></div>
     </div>` : '';
   // 客户在索样页填写的资料在展开面板里也原样列一份，处理时不用再回表格里找地址
   const sampleSubmitted = (isSample && of) ? `
@@ -2420,8 +2420,7 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
       <label>备注<input name="备注" type="text" value="${esc(noteVal)}" placeholder="可留空" /></label>
     </div>
     ${isSample ? '' : '<div data-place-chips-wrap></div>'}
-    <p class="muted">信息可先留空直接提交，未填项会留在本页红字提醒「缺少：…」，随时点「继续填写」补全；补全后自动移入发货历史记录。</p>
-    ${isSample ? '<p class="muted">发样只记录历史与统计，不扣减主库存。</p>' : ''}
+    <p class="muted">${isSample ? '发样按克重折算 kg 扣减所选发出地点的库存（拆零后剩余按 kg 计）；勾选「临时样」则不扣库存。' : '信息可先留空直接提交，未填项会留在本页红字提醒「缺少：…」，随时点「继续填写」补全；补全后自动移入发货历史记录。'}</p>
     <div class="form-actions"><button type="button" class="btn btn-primary" data-process-submit="${esc(key)}">${shipDone ? '保存填写' : '确认并提交'}</button><button type="button" class="btn btn-ghost" data-process-cancel="${esc(key)}">收起</button></div>
     <div class="err" data-process-error="${esc(key)}"></div>
   </div>`;
@@ -2462,7 +2461,7 @@ function buildStockByPlace(bondedRows, shRows, suppRows) {
   Object.entries(map).forEach(([k, v]) => { out[k] = Array.from(v).sort((a, b) => a.localeCompare(b, 'zh')); });
   return out;
 }
-// 在「地点 → 产品」基础上带上库存单位与数量：发样时选产品后自动带出单位，避免手填错单位
+// 在「地点 → 产品」基础上带上库存规格与现存 kg：发样时选产品后提示规格与可扣重量
 function buildStockDetailByPlace(bondedRows, shRows, suppRows) {
   const out = {};
   const add = (place, row) => {
@@ -2471,10 +2470,12 @@ function buildStockDetailByPlace(bondedRows, shRows, suppRows) {
     const n = String(f['产品名称'] || '').trim();
     if (!p || !n) return;
     const unit = String(f['数量单位'] || f['规格单位'] || '').trim();
+    const spec = String(f['产品规格'] || '').trim();
     const box = (out[p] = out[p] || {});
-    const rec = (box[n] = box[n] || { units: [], qty: 0 });
+    const rec = (box[n] = box[n] || { units: [], specs: [], qty: 0 });
     if (unit && !rec.units.includes(unit)) rec.units.push(unit);
-    rec.qty = Math.round((rec.qty + (Number(row && row.qty) || 0)) * 1000) / 1000;
+    if (spec && !rec.specs.includes(spec)) rec.specs.push(spec);
+    rec.qty = Math.round((rec.qty + specQty(spec, Number(row && row.qty) || 0)) * 1000) / 1000;
   };
   (bondedRows || []).forEach((r) => { add('保税仓', r); add('保税仓库', r); });
   (shRows || []).forEach((r) => { add('上海仓', r); add('上海仓库', r); });
@@ -2499,12 +2500,26 @@ function bindChipSliders(root) {
     if (placeBox) placeBox.innerHTML = placeList.length
       ? chipSliderHtml(placeList, 'data-place-chip', '')
       : `<div class="chip-slider-label muted">暂无可选发出地点</div>`;
+    const isSamplePanel = panel.dataset.sample === '1';
+    const hintBox = panel.querySelector('[data-convert-hint-wrap]');
     const fillUnits = () => {
-      if (!unitBox) return;
       const place = String((placeInput && placeInput.value) || '').trim();
       const prod = String((prodInput && prodInput.value) || '').trim();
-      if (!prod) { unitBox.innerHTML = ''; return; }
       const detail = ((state.stockDetailByPlace || {})[place] || {})[prod] || null;
+      // 发样固定按克填写：只提示规格与现存重量，不改写单位
+      if (isSamplePanel) {
+        if (!hintBox) return;
+        if (!prod) { hintBox.innerHTML = ''; return; }
+        if (!detail) {
+          hintBox.innerHTML = '<div class="chip-slider-label muted">该产品在此地点没有库存记录，如需发样请先登记库存，或点「临时样」手工填写。</div>';
+          return;
+        }
+        const spec = (detail.specs || []).filter(Boolean).join(' / ');
+        hintBox.innerHTML = `<div class="sample-convert">规格 ${esc(spec || '未登记')} · 现存 ${fmtNum(detail.qty)}kg<div class="muted">按克填写，系统自动折算 kg 扣减（20g = 0.02kg）</div></div>`;
+        return;
+      }
+      if (!unitBox) return;
+      if (!prod) { unitBox.innerHTML = ''; return; }
       const units = detail ? detail.units : [];
       if (!units.length) {
         unitBox.innerHTML = '<div class="chip-slider-label muted">该产品在所选地点没有登记单位，请到仓库库存明细核对</div>';
@@ -2551,7 +2566,7 @@ function bindChipSliders(root) {
       });
       mark(placeBox, placeInput, 'data-place-chip');
     }
-    // 临时样：库存里没有的样品，点一下即可手工填写产品与单位（默认仍按库存勾选）
+    // 临时样：库存里没有的样品，点一下即可手工填写产品（单位仍固定 g），提交时不扣库存
     const extraHint = panel.querySelector('.sample-extra-hint');
     const extraBtn = panel.querySelector('[data-sample-extra-toggle]');
     if (extraBtn) {
@@ -2561,7 +2576,7 @@ function bindChipSliders(root) {
         extraBtn.classList.toggle('chip-active', on);
         extraBtn.textContent = on ? '临时样：可手工填写' : '临时样（库存外）';
         if (prodInput) prodInput.readOnly = !on;
-        if (unitInput) unitInput.readOnly = !on;
+        if (!isSamplePanel && unitInput) unitInput.readOnly = !on;
         if (extraHint) extraHint.classList.toggle('hidden', !on);
       };
     }
@@ -2625,6 +2640,20 @@ function bindProcessPanels(box, reload) {
       const shipId = panel.dataset.shipId || '';
       const alreadyDone = panel.dataset.orderDone === '1' && !!shipId;
       const url = panel.dataset.kind === 'order' ? `/api/orders/${id}/complete` : `/api/shipping/${id}/handle`;
+      // 发样必须选地点、产品并填克重（会按 kg 扣库存）；「临时样」例外，勾选后不扣库存
+      const isExtraSample = isSample && panel.dataset.sampleExtra === '1';
+      if (isSample && isExtraSample) body['不扣库存'] = '1';
+      if (isSample && !isExtraSample && !alreadyDone) {
+        const missing = [];
+        if (!String(body['发出地点'] || '').trim()) missing.push('发出地点');
+        if (!String(body['产品名称'] || '').trim()) missing.push('样品产品');
+        if (!(Number(body['数量']) > 0)) missing.push('样品克重');
+        if (missing.length) {
+          if (err) err.textContent = `缺少：${missing.join('、')}（库存外样品请先点「临时样（库存外）」）`;
+          b.disabled = false;
+          return;
+        }
+      }
       try {
         if (alreadyDone) {
           // 已发货但信息未填完：只更新物流信息，不重复扣库存、不改状态
@@ -3921,6 +3950,9 @@ async function renderSampleDetail(c) {
 // 样品数量折算 kg：优先按规格换算，其次按产品包装层级匹配单位，最后按单位本身换算（kg/克 g/吨 T）
 function sampleKgFromFields(f) {
   const qty = Number(f['数量']) || 0;
+  // 发样扣减时服务端已折算并存下「折算kg」，优先用它，保证统计与库存扣减一致
+  const folded = Number(f['折算kg']);
+  if (Number.isFinite(folded) && folded > 0) return round3kg(folded);
   const spec = String(f['规格'] || '').trim();
   if (spec) return round3kg(specQty(spec, qty));
   const unit = String(f['单位'] || '').trim();

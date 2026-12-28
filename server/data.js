@@ -1675,6 +1675,10 @@ function ensureShippingFields() {
     shipFieldsPromise = (async () => {
       const existing = new Set(await lark.listFields(TABLES.shipping));
       if (!existing.has('运费金额')) await lark.createField(TABLES.shipping, '运费金额', 2);
+      // 发样按克重扣减库存后留下的痕迹：折算 kg、扣减批次、对应出库记录
+      if (!existing.has('折算kg')) await lark.createField(TABLES.shipping, '折算kg', 2);
+      if (!existing.has('扣减批次')) await lark.createField(TABLES.shipping, '扣减批次', 1);
+      if (!existing.has('扣减出库')) await lark.createField(TABLES.shipping, '扣减出库', 1);
     })().catch((e) => {
       shipFieldsPromise = null;
       console.error('ensure 运费金额 field failed:', e.message);
@@ -1730,6 +1734,78 @@ async function listShipRequests(actor) {
   return list.sort((a, b) => String(b.fields['申请时间']).localeCompare(String(a.fields['申请时间'])));
 }
 
+// 发样克重 → kg（保留 3 位，20g → 0.02kg）
+function sampleGramsToKg(grams) {
+  return Math.round(((Number(grams) || 0) / 1000) * 1000) / 1000;
+}
+// 发样扣减：按克重折算 kg，从发出地点对应仓库的库存里按批次先进先出扣减。
+// 支持拆零：10kg/袋 取 20g 后，该批次剩余按 kg 记（9.98kg），下次发样继续从余量扣。
+async function deductSampleByKg(actor, opts) {
+  const place = String((opts && opts.place) || '').trim();
+  const product = String((opts && opts.product) || '').trim();
+  const kg = sampleGramsToKg(opts && opts.grams);
+  if (!product) throw new Error('请选择发样产品');
+  if (!(kg > 0)) throw new Error('发样克重必须大于 0');
+  if (!place) throw new Error('请先选择发出地点');
+  // 发出地点 → 对应仓库的出库表
+  const key = /保税/.test(place) ? 'pickup' : /上海/.test(place) ? 'shanghai_out' : 'supp_out';
+  const stock = key === 'pickup' ? await getBondedStock()
+    : key === 'shanghai_out' ? await getShanghaiStock() : await getSuppStock();
+  const rows = stock
+    .filter((x) => String((x.fields || {})['产品名称'] || '').trim() === product)
+    .filter((x) => key !== 'supp_out' || String((x.fields || {})['仓库'] || '').trim() === place)
+    .map((x) => ({ row: x, kg: calcSubtotal((x.fields || {})['产品规格'], x.qty) }))
+    .filter((x) => x.kg > 0)
+    .sort((a, b) => (a.row.ts || 0) - (b.row.ts || 0));
+  const availKg = round3(rows.reduce((s, x) => s + x.kg, 0));
+  const where = key === 'pickup' ? '保税仓' : key === 'shanghai_out' ? '上海仓' : `「${place}」`;
+  if (!rows.length) throw new Error(`${where}没有「${product}」的现存库存，无法扣减发样`);
+  if (availKg + 1e-6 < kg) throw new Error(`${where}「${product}」现存不足：需 ${kg}kg，可用 ${availKg}kg`);
+  const cols = new Set(await lark.listFields(TABLES[key]));
+  const created = [];
+  let left = kg;
+  for (const { row, kg: rowKg } of rows) {
+    if (left <= 1e-9) break;
+    const rf = row.fields || {};
+    const takeKg = round3(Math.min(left, rowKg));
+    const spec = String(rf['产品规格'] || '');
+    const kpu = specKgPerUnit(spec);
+    const outQty = kpu > 0 ? Math.round((takeKg / kpu) * 1e6) / 1e6 : takeKg;
+    const base = {
+      出库日期: todayStr(),
+      货柜号: rf['货柜号'] || '',
+      货物来源: rf['货物来源'] || place,
+      供应商: rf['供应商'] || '',
+      产品名称: product,
+      批次号: rf['批次号'] || '',
+      产品规格: kpu > 0 ? spec : '1kg',
+      规格单位: kpu > 0 ? String(rf['规格单位'] || '') : 'kg',
+      发货数量: outQty,
+      数量单位: kpu > 0 ? String(rf['数量单位'] || rf['规格单位'] || '') : 'kg',
+      收货人: (opts && opts.receiver) || '样品',
+      用途: '样品',
+      收货信息: (opts && opts.receiver) || '样品',
+      备注: `发样扣减 ${(opts && opts.shipNo) || ''}（${Math.round(takeKg * 1000)}g）`.trim(),
+    };
+    if (key === 'supp_out') base['仓库'] = place;
+    // 只写目标表里真实存在的列，避免飞书因未知字段整条写入失败
+    const fields = {};
+    for (const [k, v] of Object.entries(base)) {
+      if (v !== '' && v !== undefined && cols.has(k)) fields[k] = v;
+    }
+    const rec = await createRow(key, fields, actor && actor.username);
+    created.push({
+      record_id: rec && rec.record_id,
+      kg: takeKg,
+      batch: `${fields['货柜号'] || '—'}/${fields['批次号'] || '无'}`,
+      spec: fields['产品规格'] || '',
+    });
+    left = round3(left - takeKg);
+  }
+  await audit(actor && actor.username, 'sample_deduct', product, `${place} 扣减 ${kg}kg（${opts && opts.grams}g）`);
+  return { kg, records: created, batches: created.map((c) => c.batch).join('；') };
+}
+
 async function handleShipRequest(actor, recordId, payload, ctx) {
   // 按记录 ID 直读；调用方持有完整记录时直接复用，避免重复查询
   const pre = ctx && ctx.shipRecord;
@@ -1783,8 +1859,29 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
     linked = orders.find((o) => o.fields['发货单号'] === f['申请单号']) || null;
   }
   if (linked && String(linked.fields['状态'] || '') === ORDER_CANCELED) throw new Error('该订单已取消，无法发货');
-  // 样品发出不扣减主库存（不进入保税/上海仓的库存记录与汇总统计），仅在发样历史记录中单独记录统计
-  if (!isSample) {
+  // 发样：按克重折算 kg，从所选发出地点的库存按批次先进先出扣减（支持拆零）；
+  // 临时样（库存外）勾选「不扣库存」时不扣减，仅留档
+  if (isSample) {
+    const skipDeduct = String(payload['不扣库存'] || '') === '1';
+    const unitLc = String(unitNow || '').trim().toLowerCase();
+    const grams = /^(g|克)$/.test(unitLc) ? Number(qty)
+      : /^(kg|公斤|千克)$/.test(unitLc) ? Number(qty) * 1000 : Number(qty);
+    if (!skipDeduct && product && grams > 0) {
+      if (!origin) throw new Error('请先选择发出地点，发样会按该地点库存扣减重量');
+      const ded = await deductSampleByKg(actor, {
+        place: origin,
+        product,
+        grams,
+        shipNo: f['申请单号'],
+        receiver: customerNow || '样品',
+      });
+      await ensureShippingFields();
+      samplePatch = samplePatch || {};
+      samplePatch['折算kg'] = ded.kg;
+      samplePatch['扣减批次'] = ded.batches;
+      samplePatch['扣减出库'] = ded.records.map((r) => r.record_id).join(',');
+    }
+  } else {
     // 销售出库（用途=销售）在录入出库记录时已扣减库存，并自动生成销售记录；
     // 这类订单发货只是物流动作，不再二次扣减，发出地点可取任意仓库（如 百利佳仓库）
     const linkedSales = await findSalesForShip(product, qty, f['单位']);
@@ -4723,6 +4820,8 @@ module.exports = {
   listShipRequests,
   handleShipRequest,
   updateShipFields,
+  sampleGramsToKg,
+  deductSampleByKg,
   getStats,
   listProductNames,
   getSalesSummary,
