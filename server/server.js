@@ -579,6 +579,53 @@ route('PUT', '/api/stock-status', h(async (req, res) => {
   send(res, 200, await data.saveStockStatus(user, body['产品名称'], body['状态'], body['备注']));
 }));
 
+// ---------- 客户档案与跟进记录 ----------
+route('GET', '/api/crm/summary', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.crmSummary());
+}));
+route('GET', '/api/crm/customers', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.listCrmCustomers());
+}));
+route('POST', '/api/crm/customers', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmCustomer(user, '', await readBody(req)));
+}));
+route('PUT', '/api/crm/customers/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmCustomer(user, id, await readBody(req)));
+}));
+route('DELETE', '/api/crm/customers/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.deleteCrmCustomer(user, id));
+}));
+route('GET', '/api/crm/followups', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.listCrmFollowups());
+}));
+route('POST', '/api/crm/followups', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmFollowup(user, '', await readBody(req)));
+}));
+route('PUT', '/api/crm/followups/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.saveCrmFollowup(user, id, await readBody(req)));
+}));
+route('DELETE', '/api/crm/followups/:id', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.deleteCrmFollowup(user, id));
+}));
+
 // ---------- 官网产品中心（后台管理，需 product_edit 权限） ----------
 route('GET', '/api/admin/catalog', h(async (req, res) => {
   const user = await requirePerm(req, res, 'product_edit');

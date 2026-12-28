@@ -30,6 +30,8 @@ const PERMISSIONS = [
   { key: 'production', label: '生产使用明细' },
   { key: 'product_edit', label: '官网产品中心（系列/产品）' },
   { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
+  { key: 'crm_view', label: '客户与跟进（查看）' },
+  { key: 'crm_edit', label: '客户与跟进（编辑）' },
 ];
 
 // 每包装折合 kg：带重量单位的规格先换算成 kg 再取数（950g/瓶 → 0.95、500克/袋 → 0.5、1.02kg/包 → 1.02、2吨/车 → 2000）
@@ -358,6 +360,14 @@ const NAV = [
   },
   { key: 'register', label: '代注册新操作员', perm: 'register' },
   { key: 'registrations', label: '注册审批', perm: 'approve' },
+  {
+    group: '客户与跟进',
+    collapsed: false,
+    items: [
+      { key: 'crm_customers', label: '客户档案', permAny: ['crm_view', 'crm_edit'] },
+      { key: 'crm_followups', label: '跟进记录', permAny: ['crm_view', 'crm_edit'] },
+    ],
+  },
   {
     group: '官网内容管理',
     collapsed: false,
@@ -800,6 +810,8 @@ function renderContent() {
     case 'shop_products': return renderShopProducts(c);
     case 'shop_orders': return renderShopOrders(c);
     case 'shop_customers': return renderShopCustomers(c);
+    case 'crm_customers': return renderCrmCustomers(c);
+    case 'crm_followups': return renderCrmFollowups(c);
     default:
       if (MODULES[state.view]) return renderTableModule(c, MODULES[state.view]);
       c.innerHTML = '<div class="empty">暂无可访问的模块，请联系管理员分配权限</div>';
@@ -4676,3 +4688,215 @@ async function renderShopCustomers(c) {
   }
   logout();
 })();
+
+// ---------- 客户档案与跟进记录 ----------
+const CRM_STATUS_OPTIONS = ['潜在', '跟进中', '已成交', '暂停'];
+const CRM_LEVEL_OPTIONS = ['A', 'B', 'C'];
+const CRM_WAY_OPTIONS = ['电话', '微信', '邮件', '拜访', '其他'];
+const CRM_SOURCE_OPTIONS = ['官网索样', '商城客户', '展会', '转介绍', '自主开发', '其他'];
+function crmCanEdit() { return hasPerm('crm_edit'); }
+function crmOpts(list, current) {
+  return list.map((v) => `<option ${String(v) === String(current || '') ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+function crmStatusBadge(s) {
+  const v = s || '潜在';
+  const cls = v === '已成交' ? 'badge' : v === '暂停' ? 'badge-err' : v === '跟进中' ? 'badge-warn' : 'badge';
+  return `<span class="${cls}">${esc(v)}</span>`;
+}
+async function crmLoadAll() {
+  const [customers, followups, summary] = await Promise.all([
+    api('/api/crm/customers'), api('/api/crm/followups'), api('/api/crm/summary'),
+  ]);
+  return { customers, followups, summary };
+}
+function crmLatestMap(followups) {
+  const latest = new Map();
+  for (const r of followups) {
+    const cur = latest.get(r.customer);
+    if (!cur || String(r.date) > String(cur.date)) latest.set(r.customer, r);
+  }
+  return latest;
+}
+// 待跟进提醒：逾期用红色、今日用橙色，直接显示客户与下一步动作
+function crmDueHtml(summary) {
+  const due = (summary && summary.due) || [];
+  if (!due.length) return '';
+  const overdue = due.filter((d) => d.overdue);
+  return `<div class="seal-banner" style="background:#fdf1ef;border-color:#f0c4bd">
+    <div class="seal-title" style="color:#b3261e">待跟进提醒（${due.length}）${overdue.length ? ' · 已逾期 ' + overdue.length : ''}</div>
+    <ul>${due.slice(0, 10).map((d) => `<li><b>${esc(d.customer)}</b><span class="seal-note">${esc(d.nextStep || d.content || '未填写下一步')}</span><span class="seal-meta">${d.overdue ? '逾期 ' : '计划 '}${esc(d.next)}${d.owner ? ' · ' + esc(d.owner) : ''}</span></li>`).join('')}</ul>
+    ${due.length > 10 ? '<div class="muted" style="margin-top:6px">仅显示前 10 条，完整列表见「跟进记录」</div>' : ''}
+  </div>`;
+}
+async function renderCrmCustomers(c) {
+  c.innerHTML = `<h2>客户档案</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>客户主档</b><span class="muted">客户名称唯一；跟进情况在「跟进记录」登记，逾期与今日待跟进会在此提醒</span></div>
+        <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-cust-new">＋ 新建客户</button><button class="btn btn-ghost" id="crm-cust-jump">跟进记录</button>' : ''}</div>
+      </div>
+      <div id="crm-cust-due"></div>
+      <div id="crm-cust-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="crm-cust-form-card"><div id="crm-cust-form-host"></div></div>
+    <div class="card hidden" id="crm-follow-form-card"><div id="crm-follow-form-host"></div></div>`;
+  let payload;
+  try { payload = await crmLoadAll(); } catch (e) {
+    document.getElementById('crm-cust-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  const { customers, followups, summary } = payload;
+  document.getElementById('crm-cust-due').innerHTML = crmDueHtml(summary);
+  const latest = crmLatestMap(followups);
+  const host = document.getElementById('crm-cust-host');
+  if (!customers.length) {
+    host.innerHTML = '<div class="empty">还没有客户，点击「新建客户」开始建档</div>';
+  } else {
+    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>客户名称</th><th>类型</th><th>联系人</th><th>联系电话</th><th>等级</th><th>状态</th><th>负责人</th><th>最近跟进</th><th>下次跟进</th><th>操作</th></tr></thead><tbody>${customers.map((x) => {
+      const last = latest.get(x.name);
+      return `<tr>
+        <td><b>${esc(x.name)}</b>${x.note ? `<div class="muted" style="font-size:11px">${esc(x.note)}</div>` : ''}</td>
+        <td>${esc(x.type || '—')}</td>
+        <td>${esc(x.contact || '—')}</td>
+        <td>${esc(x.phone || '—')}</td>
+        <td>${esc(x.level || '—')}</td>
+        <td>${crmStatusBadge(x.status)}</td>
+        <td>${esc(x.owner || '—')}</td>
+        <td>${last ? esc(last.date) : '<span class="muted">未跟进</span>'}</td>
+        <td>${last && last.next ? esc(last.next) : '<span class="muted">—</span>'}</td>
+        <td class="actions"><button class="mini" data-follow="${esc(x.name)}">跟进</button>${crmCanEdit() ? `<button class="mini" data-edit="${esc(x.id)}">编辑</button><button class="mini danger" data-del="${esc(x.id)}">删除</button>` : ''}</td>
+      </tr>`;
+    }).join('')}</tbody></table></div>`;
+  }
+  if (crmCanEdit()) {
+    const jump = document.getElementById('crm-cust-jump');
+    if (jump) jump.onclick = () => { state.view = 'crm_followups'; renderApp(); };
+    const newBtn = document.getElementById('crm-cust-new');
+    if (newBtn) newBtn.onclick = () => openCrmCustomerForm(c, null);
+  }
+  host.querySelectorAll('[data-follow]').forEach((b) => {
+    b.onclick = () => openCrmFollowForm(c, null, customers, b.dataset.follow);
+  });
+  host.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = () => openCrmCustomerForm(c, customers.find((x) => x.id === b.dataset.edit));
+  });
+  host.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('确认删除该客户？存在跟进记录时无法删除。')) return;
+      try { await api(`/api/crm/customers/${b.dataset.del}`, { method: 'DELETE' }); toast('客户已删除'); renderCrmCustomers(c); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}
+function openCrmCustomerForm(c, customer) {
+  const x = customer || { name: '', type: '', contact: '', phone: '', email: '', source: '', level: '', owner: '', status: '潜在', address: '', note: '' };
+  const card = document.getElementById('crm-cust-form-card');
+  const host = document.getElementById('crm-cust-form-host');
+  card.classList.remove('hidden');
+  host.innerHTML = `<div class="catalog-form-title">${customer ? '编辑客户 · ' + esc(x.name) : '新建客户'}</div>
+    <form class="form-grid" id="crm-cust-form">
+      <label>客户名称 *<input name="客户名称" value="${esc(x.name)}" required maxlength="60" /></label>
+      <label>客户类型<input name="客户类型" value="${esc(x.type)}" placeholder="如 饮品品牌 / 工厂 / 贸易商" /></label>
+      <label>联系人<input name="联系人" value="${esc(x.contact)}" /></label>
+      <label>联系电话<input name="联系电话" value="${esc(x.phone)}" placeholder="可含 + - ( )" /></label>
+      <label>邮箱<input name="邮箱" type="email" value="${esc(x.email)}" /></label>
+      <label>客户来源<select name="客户来源"><option value="" ${x.source ? '' : 'selected'}>未指定</option>${crmOpts(CRM_SOURCE_OPTIONS, x.source)}</select></label>
+      <label>客户等级<select name="客户等级"><option value="" ${x.level ? '' : 'selected'}>未评级</option>${crmOpts(CRM_LEVEL_OPTIONS, x.level)}</select></label>
+      <label>状态<select name="状态">${crmOpts(CRM_STATUS_OPTIONS, x.status)}</select></label>
+      <label>负责人<input name="负责人" value="${esc(x.owner)}" /></label>
+      <label class="sales-col-span">地址<input name="地址" value="${esc(x.address)}" /></label>
+      <label class="sales-col-span">备注<textarea name="备注" rows="2">${esc(x.note)}</textarea></label>
+    </form>
+    <div class="form-actions"><button class="btn btn-primary" id="crm-cust-save">保存客户</button><button class="btn btn-ghost" id="crm-cust-cancel">取消</button></div>
+    <div class="err" id="crm-cust-err"></div>`;
+  document.getElementById('crm-cust-cancel').onclick = () => card.classList.add('hidden');
+  document.getElementById('crm-cust-save').onclick = async () => {
+    const body = Object.fromEntries(new FormData(document.getElementById('crm-cust-form')).entries());
+    const btn = document.getElementById('crm-cust-save');
+    btn.disabled = true;
+    try {
+      await api(customer ? `/api/crm/customers/${customer.id}` : '/api/crm/customers', { method: customer ? 'PUT' : 'POST', body });
+      toast('客户已保存'); card.classList.add('hidden'); renderCrmCustomers(c);
+    } catch (e) {
+      document.getElementById('crm-cust-err').textContent = e.message; btn.disabled = false;
+    }
+  };
+  if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function renderCrmFollowups(c) {
+  c.innerHTML = `<h2>跟进记录</h2>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>跟进流水</b><span class="muted">每次沟通登记一条；填写「下次跟进日期」后到期会出现在待跟进提醒</span></div>
+        <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-follow-new">＋ 登记跟进</button>' : ''}</div>
+      </div>
+      <div id="crm-follow-due"></div>
+      <div id="crm-follow-host" class="muted">加载中…</div>
+    </div>
+    <div class="card hidden" id="crm-follow-form-card"><div id="crm-follow-form-host"></div></div>`;
+  let payload;
+  try { payload = await crmLoadAll(); } catch (e) {
+    document.getElementById('crm-follow-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+    return;
+  }
+  const { customers, followups, summary } = payload;
+  document.getElementById('crm-follow-due').innerHTML = crmDueHtml(summary);
+  const rows = followups.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const host = document.getElementById('crm-follow-host');
+  if (!rows.length) {
+    host.innerHTML = '<div class="empty">还没有跟进记录</div>';
+  } else {
+    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>跟进日期</th><th>客户</th><th>方式</th><th>跟进内容</th><th>下一步</th><th>下次跟进</th><th>负责人</th><th>操作</th></tr></thead><tbody>${rows.map((r) => `<tr>
+      <td>${esc(r.date)}</td><td><b>${esc(r.customer)}</b></td><td>${esc(r.way || '—')}</td>
+      <td class="catalog-series-desc">${esc(r.content)}</td><td>${esc(r.nextStep || '—')}</td>
+      <td>${r.next ? esc(r.next) : '<span class="muted">—</span>'}</td><td>${esc(r.owner || '—')}</td>
+      <td class="actions">${crmCanEdit() ? `<button class="mini" data-edit="${esc(r.id)}">编辑</button><button class="mini danger" data-del="${esc(r.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+  }
+  const newBtn = document.getElementById('crm-follow-new');
+  if (newBtn) newBtn.onclick = () => openCrmFollowForm(c, null, customers, '');
+  host.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = () => openCrmFollowForm(c, followups.find((r) => r.id === b.dataset.edit), customers, '');
+  });
+  host.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('确认删除该跟进记录？')) return;
+      try { await api(`/api/crm/followups/${b.dataset.del}`, { method: 'DELETE' }); toast('跟进记录已删除'); renderCrmFollowups(c); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}
+function openCrmFollowForm(c, record, customers, presetCustomer) {
+  const r = record || { customer: presetCustomer || '', date: todayStr(), way: '电话', content: '', next: '', nextStep: '', owner: '' };
+  const card = document.getElementById('crm-follow-form-card');
+  const host = document.getElementById('crm-follow-form-host');
+  if (!card || !host) return;
+  card.classList.remove('hidden');
+  const options = customers.map((x) => `<option ${x.name === r.customer ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  host.innerHTML = `<div class="catalog-form-title">${record ? '编辑跟进 · ' + esc(r.customer) : '登记跟进'}</div>
+    <form class="form-grid" id="crm-follow-form">
+      <label>客户 *<select name="客户名称" required>${r.customer ? options : '<option value="">请选择客户</option>' + options}</select></label>
+      <label>跟进日期 *<input name="跟进日期" type="date" value="${esc(r.date || todayStr())}" required /></label>
+      <label>跟进方式<select name="跟进方式">${crmOpts(CRM_WAY_OPTIONS, r.way)}</select></label>
+      <label>负责人<input name="负责人" value="${esc(r.owner)}" /></label>
+      <label class="sales-col-span">跟进内容 *<textarea name="跟进内容" rows="3" required>${esc(r.content)}</textarea></label>
+      <label class="sales-col-span">下一步<textarea name="下一步" rows="2">${esc(r.nextStep)}</textarea></label>
+      <label>下次跟进日期<input name="下次跟进日期" type="date" value="${esc(r.next || '')}" /></label>
+    </form>
+    <div class="form-actions"><button class="btn btn-primary" id="crm-follow-save">保存跟进</button><button class="btn btn-ghost" id="crm-follow-cancel">取消</button></div>
+    <div class="err" id="crm-follow-err"></div>`;
+  document.getElementById('crm-follow-cancel').onclick = () => card.classList.add('hidden');
+  document.getElementById('crm-follow-save').onclick = async () => {
+    const body = Object.fromEntries(new FormData(document.getElementById('crm-follow-form')).entries());
+    const btn = document.getElementById('crm-follow-save');
+    btn.disabled = true;
+    try {
+      await api(record ? `/api/crm/followups/${record.id}` : '/api/crm/followups', { method: record ? 'PUT' : 'POST', body });
+      toast('跟进已保存'); card.classList.add('hidden');
+      if (state.view === 'crm_followups') renderCrmFollowups(c); else renderCrmCustomers(c);
+    } catch (e) {
+      document.getElementById('crm-follow-err').textContent = e.message; btn.disabled = false;
+    }
+  };
+  if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}

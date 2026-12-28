@@ -26,6 +26,9 @@ const TABLES = {
   website_products: process.env.TABLE_WEBSITE_PRODUCTS || '',
   website_series: process.env.TABLE_WEBSITE_SERIES || '',
   stock_status: process.env.TABLE_STOCK_STATUS || '',
+  // 客户档案与跟进记录（表 ID 首次使用时自动创建并记入字典「系统表ID」）
+  crm_customers: process.env.TABLE_CRM_CUSTOMERS || '',
+  crm_followups: process.env.TABLE_CRM_FOLLOWUPS || '',
   // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
   shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
   shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
@@ -52,10 +55,12 @@ const PERMISSIONS = [
   { key: 'product_edit', label: '官网产品中心（系列/产品）' },
   { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
   { key: 'shop', label: '氧芙商城（商品/订单/客户）' },
+  { key: 'crm_view', label: '客户与跟进（查看）' },
+  { key: 'crm_edit', label: '客户与跟进（编辑）' },
 ];
 const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
 const DEFAULT_PERMS_BY_ROLE = {
-  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop'],
+  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop', 'crm_view', 'crm_edit'],
   bonded: ['bonded_edit', 'ship_apply', 'stats'],
 };
 const SUPER_USERNAME = '傅小渝';
@@ -4168,6 +4173,234 @@ async function saveStockStatus(actor, name, status, note) {
   return { ok: true, name: product, status: value, note: remark };
 }
 
+// ---------- 客户档案与跟进记录 ----------
+// 客户是主档（按客户名称唯一），跟进记录按客户名称归集，待跟进提醒取每个客户最近一次跟进的下次跟进日期。
+const CRM_CUSTOMER_STATUS = ['潜在', '跟进中', '已成交', '暂停'];
+const CRM_CUSTOMER_LEVELS = ['A', 'B', 'C'];
+const CRM_FOLLOWUP_WAYS = ['电话', '微信', '邮件', '拜访', '其他'];
+const CRM_CUSTOMER_FIELDS = [
+  ['客户名称', 1], ['客户类型', 1], ['联系人', 1], ['联系电话', 1], ['邮箱', 1],
+  ['客户来源', 1], ['客户等级', 1], ['负责人', 1], ['状态', 1], ['地址', 1],
+  ['备注', 1], ['创建时间', 1], ['更新时间', 1],
+];
+const CRM_FOLLOWUP_FIELDS = [
+  ['客户名称', 1], ['跟进日期', 1], ['跟进方式', 1], ['跟进内容', 1],
+  ['下一步', 1], ['下次跟进日期', 1], ['负责人', 1], ['创建时间', 1],
+];
+const crmTablePromises = {};
+// 与库存状态表一致：优先环境变量，其次字典「系统表ID」缓存，最后才建表
+function ensureCrmTable(key, tableName, fieldDefs) {
+  if (TABLES[key]) return Promise.resolve(TABLES[key]);
+  if (!crmTablePromises[key]) {
+    crmTablePromises[key] = (async () => {
+      const saved = TABLES.dict ? await listDict('系统表ID').catch(() => []) : [];
+      const hit = (saved || []).find((v) => String(v).startsWith(`${key}:`));
+      if (hit) {
+        TABLES[key] = String(hit).slice(key.length + 1);
+        return TABLES[key];
+      }
+      const res = await lark.createTable(tableName, fieldDefs.map(([field_name, type]) => ({ field_name, type })));
+      if (!res.table_id) throw new Error('未返回 table_id');
+      TABLES[key] = res.table_id;
+      if (TABLES.dict) await addDict('系统表ID', `${key}:${res.table_id}`, 'system').catch(() => {});
+      return TABLES[key];
+    })().catch((e) => {
+      crmTablePromises[key] = null;
+      throw new Error(`${tableName}初始化失败：${e.message}`);
+    });
+  }
+  return crmTablePromises[key];
+}
+function ensureCrmCustomerTable() { return ensureCrmTable('crm_customers', '客户档案', CRM_CUSTOMER_FIELDS); }
+function ensureCrmFollowupTable() { return ensureCrmTable('crm_followups', '客户跟进记录', CRM_FOLLOWUP_FIELDS); }
+function isDateStr(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+// 客户字段校验与归一（纯函数，便于单测）
+function normalizeCrmCustomer(input) {
+  const f = input || {};
+  const name = String(f['客户名称'] || '').trim();
+  if (!name) throw new Error('请填写客户名称');
+  if (name.length > 60) throw new Error('客户名称不能超过 60 个字');
+  const phone = String(f['联系电话'] || '').trim();
+  if (phone && !/^[0-9+\-()\s]{5,25}$/.test(phone)) throw new Error('联系电话只能包含数字、空格与 + - ( )');
+  const email = String(f['邮箱'] || '').trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('邮箱格式不正确');
+  const status = String(f['状态'] || '').trim() || '潜在';
+  if (!CRM_CUSTOMER_STATUS.includes(status)) throw new Error(`客户状态只能选择：${CRM_CUSTOMER_STATUS.join(' / ')}`);
+  const level = String(f['客户等级'] || '').trim();
+  if (level && !CRM_CUSTOMER_LEVELS.includes(level)) throw new Error(`客户等级只能选择：${CRM_CUSTOMER_LEVELS.join(' / ')}`);
+  const cut = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  return {
+    客户名称: name,
+    客户类型: cut(f['客户类型'], 40),
+    联系人: cut(f['联系人'], 40),
+    联系电话: phone,
+    邮箱: email,
+    客户来源: cut(f['客户来源'], 40),
+    客户等级: level,
+    负责人: cut(f['负责人'], 40),
+    状态: status,
+    地址: cut(f['地址'], 200),
+    备注: cut(f['备注'], 500),
+  };
+}
+// 跟进字段校验与归一（纯函数，便于单测）
+function normalizeCrmFollowup(input) {
+  const f = input || {};
+  const customer = String(f['客户名称'] || '').trim();
+  if (!customer) throw new Error('请选择客户');
+  const date = String(f['跟进日期'] || '').trim();
+  if (date && !isDateStr(date)) throw new Error('跟进日期格式应为 YYYY-MM-DD');
+  const next = String(f['下次跟进日期'] || '').trim();
+  if (next && !isDateStr(next)) throw new Error('下次跟进日期格式应为 YYYY-MM-DD');
+  const way = String(f['跟进方式'] || '').trim() || '电话';
+  if (!CRM_FOLLOWUP_WAYS.includes(way)) throw new Error(`跟进方式只能选择：${CRM_FOLLOWUP_WAYS.join(' / ')}`);
+  const content = String(f['跟进内容'] || '').trim();
+  if (!content) throw new Error('请填写跟进内容');
+  const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
+  return {
+    客户名称: customer,
+    跟进日期: date || today,
+    跟进方式: way,
+    跟进内容: content.slice(0, 1000),
+    下一步: String(f['下一步'] || '').trim().slice(0, 300),
+    下次跟进日期: next,
+    负责人: String(f['负责人'] || '').trim().slice(0, 40),
+  };
+}
+async function listCrmCustomers() {
+  await ensureCrmCustomerTable();
+  const rows = await lark.listRecords(TABLES.crm_customers);
+  return rows.map((r) => ({
+    id: r.record_id,
+    name: String(r.fields['客户名称'] || '').trim(),
+    type: String(r.fields['客户类型'] || ''),
+    contact: String(r.fields['联系人'] || ''),
+    phone: String(r.fields['联系电话'] || ''),
+    email: String(r.fields['邮箱'] || ''),
+    source: String(r.fields['客户来源'] || ''),
+    level: String(r.fields['客户等级'] || ''),
+    owner: String(r.fields['负责人'] || ''),
+    status: String(r.fields['状态'] || '潜在'),
+    address: String(r.fields['地址'] || ''),
+    note: String(r.fields['备注'] || ''),
+    createdAt: String(r.fields['创建时间'] || ''),
+    updatedAt: String(r.fields['更新时间'] || ''),
+  })).filter((x) => x.name);
+}
+async function saveCrmCustomer(actor, recordId, input) {
+  const fields = normalizeCrmCustomer(input);
+  await ensureCrmCustomerTable();
+  const rows = await lark.listRecords(TABLES.crm_customers);
+  const dup = rows.find((r) => r.record_id !== recordId && String(r.fields['客户名称'] || '').trim() === fields['客户名称']);
+  if (dup) throw new Error(`客户「${fields['客户名称']}」已存在`);
+  if (recordId) {
+    const hit = rows.find((r) => r.record_id === recordId);
+    if (!hit) throw new Error('客户不存在');
+    await lark.updateRecord(TABLES.crm_customers, recordId, { ...fields, 更新时间: nowISO() });
+    await audit(actor.username, 'crm_customer_update', fields['客户名称'], JSON.stringify(fields));
+    return { ok: true, id: recordId };
+  }
+  const created = await lark.createRecord(TABLES.crm_customers, { ...fields, 创建时间: nowISO(), 更新时间: nowISO() });
+  await audit(actor.username, 'crm_customer_create', fields['客户名称'], JSON.stringify(fields));
+  return { ok: true, id: created && created.record_id };
+}
+async function deleteCrmCustomer(actor, recordId) {
+  await ensureCrmCustomerTable();
+  await ensureCrmFollowupTable();
+  const rows = await lark.listRecords(TABLES.crm_customers);
+  const hit = rows.find((r) => r.record_id === recordId);
+  if (!hit) throw new Error('客户不存在');
+  const name = String(hit.fields['客户名称'] || '').trim();
+  const follows = await lark.listRecords(TABLES.crm_followups);
+  const owned = follows.filter((r) => String(r.fields['客户名称'] || '').trim() === name);
+  if (owned.length) throw new Error(`该客户还有 ${owned.length} 条跟进记录，请先删除跟进记录再删除客户`);
+  await lark.deleteRecord(TABLES.crm_customers, recordId);
+  await audit(actor.username, 'crm_customer_delete', name, '');
+  return { ok: true };
+}
+async function listCrmFollowups() {
+  await ensureCrmFollowupTable();
+  const rows = await lark.listRecords(TABLES.crm_followups);
+  return rows.map((r) => ({
+    id: r.record_id,
+    customer: String(r.fields['客户名称'] || '').trim(),
+    date: String(r.fields['跟进日期'] || '').slice(0, 10),
+    way: String(r.fields['跟进方式'] || ''),
+    content: String(r.fields['跟进内容'] || ''),
+    next: String(r.fields['下次跟进日期'] || '').slice(0, 10),
+    nextStep: String(r.fields['下一步'] || ''),
+    owner: String(r.fields['负责人'] || ''),
+    createdAt: String(r.fields['创建时间'] || ''),
+  })).filter((x) => x.customer);
+}
+async function saveCrmFollowup(actor, recordId, input) {
+  const fields = normalizeCrmFollowup(input);
+  await ensureCrmCustomerTable();
+  await ensureCrmFollowupTable();
+  const customers = await lark.listRecords(TABLES.crm_customers);
+  const exists = customers.some((r) => String(r.fields['客户名称'] || '').trim() === fields['客户名称']);
+  if (!exists) throw new Error(`客户「${fields['客户名称']}」不在客户档案中，请先建档`);
+  if (recordId) {
+    await lark.updateRecord(TABLES.crm_followups, recordId, fields);
+    await audit(actor.username, 'crm_followup_update', fields['客户名称'], String(fields['跟进日期']));
+    return { ok: true, id: recordId };
+  }
+  const created = await lark.createRecord(TABLES.crm_followups, { ...fields, 创建时间: nowISO() });
+  await audit(actor.username, 'crm_followup_create', fields['客户名称'], String(fields['跟进日期']));
+  return { ok: true, id: created && created.record_id };
+}
+async function deleteCrmFollowup(actor, recordId) {
+  await ensureCrmFollowupTable();
+  await lark.deleteRecord(TABLES.crm_followups, recordId);
+  await audit(actor.username, 'crm_followup_delete', String(recordId), '');
+  return { ok: true };
+}
+// 待跟进提醒：每个客户取最近一次跟进，若其下次跟进日期已到或已过则列入提醒
+async function crmSummary() {
+  const [customers, follows] = await Promise.all([listCrmCustomers(), listCrmFollowups()]);
+  const today = typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10);
+  const latest = new Map();
+  for (const r of follows) {
+    const cur = latest.get(r.customer);
+    if (!cur || String(r.date) > String(cur.date)) latest.set(r.customer, r);
+  }
+  const due = [];
+  for (const [name, r] of latest) {
+    if (!r.next) continue;
+    if (r.next > today) continue;
+    const customer = customers.find((x) => x.name === name);
+    due.push({
+      customer: name,
+      next: r.next,
+      overdue: r.next < today,
+      content: r.content,
+      nextStep: r.nextStep,
+      owner: r.owner || (customer && customer.owner) || '',
+      level: (customer && customer.level) || '',
+    });
+  }
+  due.sort((a, b) => a.next.localeCompare(b.next));
+  const byStatus = {};
+  CRM_CUSTOMER_STATUS.forEach((s) => { byStatus[s] = 0; });
+  customers.forEach((x) => { if (byStatus[x.status] === undefined) byStatus[x.status] = 0; byStatus[x.status] += 1; });
+  return {
+    today,
+    due,
+    counts: {
+      customers: customers.length,
+      followups: follows.length,
+      due: due.length,
+      overdue: due.filter((d) => d.overdue).length,
+      byStatus,
+    },
+  };
+}
+
 module.exports = {
   TABLES,
   PERMISSIONS,
@@ -4250,6 +4483,19 @@ module.exports = {
   STOCK_STATUS_VALUES,
   listStockStatus,
   saveStockStatus,
+  // 客户档案与跟进记录
+  CRM_CUSTOMER_STATUS,
+  CRM_CUSTOMER_LEVELS,
+  CRM_FOLLOWUP_WAYS,
+  normalizeCrmCustomer,
+  normalizeCrmFollowup,
+  listCrmCustomers,
+  saveCrmCustomer,
+  deleteCrmCustomer,
+  listCrmFollowups,
+  saveCrmFollowup,
+  deleteCrmFollowup,
+  crmSummary,
   publicWebsiteCatalog,
   adminListWebsiteCatalog,
   listPublicWebsiteCatalog,
