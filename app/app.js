@@ -11,6 +11,7 @@ const state = {
   dictMap: {}, // 字典类型 → 词条数组（货物来源、供应商等）
   shipPlaces: [], // 发出地点候选词条（字典 + 历史发货记录）
   stockByPlace: {}, // 发出地点 → 该地点现有库存产品列表（发样时快速选择样品）
+  stockDetailByPlace: {}, // 发出地点 → 产品 → { units: 单位数组, qty: 现有数量 }（发样时自动带出单位）
   packaging: {}, // 产品名称 → 包装规格列表（含拆零关系，来自 /api/packaging）
 };
 
@@ -2370,17 +2371,27 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
       if (!sUnit) sUnit = String(of['单位'] || '');
     }
   }
+  // 发样表单：先选发出地点 → 再滑动勾选该地点现有库存产品（禁止自由填写）→ 单位随库存自动带出
   const sampleBlock = isSample ? `
     <h4 style="margin:0 0 10px">发样信息</h4>
-    <div class="form-grid">
+    <div class="form-grid sample-form">
       <label>客户名称<input name="客户名称" type="text" value="${esc(sCust)}" placeholder="默认取索样需求的公司名称" /></label>
-      <label class="sales-col-span">收货信息<input name="收货信息" type="text" value="${esc(sRecv)}" placeholder="地址 / 联系人 / 电话" /></label>
-      <label>样品产品<input name="产品名称" type="text" list="dl-apply-products" value="${esc(sProd)}" placeholder="实际发出的样品名称" /></label>
-      <label>数量<input name="数量" type="number" min="0" step="0.01" value="${esc(sQty)}" placeholder="如 2" /></label>
-      <label>单位<input name="单位" type="text" list="dl-apply-units" value="${esc(sUnit)}" placeholder="如 包 / 瓶 / 克 / 份" /></label>
       <label>运费金额（元）<input name="运费金额" type="number" min="0" step="0.01" value="${esc(sFreight)}" placeholder="选填，计入样品运费统计" /></label>
-    </div>
-    <div data-prod-chips-wrap></div>` : '';
+      <label class="sales-col-span">收货信息<input name="收货信息" type="text" value="${esc(sRecv)}" placeholder="地址 / 联系人 / 电话" /></label>
+      <div class="sales-col-span chip-field">
+        <span class="field-label">发出地点</span>
+        <input name="发出地点" class="chip-value" value="${esc(placeVal)}" readonly placeholder="在下方滑动选择发出地点" />
+        <div data-place-chips-wrap></div>
+      </div>
+      <div class="sales-col-span chip-field">
+        <span class="field-label">样品产品</span>
+        <input name="产品名称" class="chip-value" value="${esc(sProd)}" readonly placeholder="先选择发出地点，再从下方库存产品中勾选" />
+        <div data-prod-chips-wrap></div>
+      </div>
+      <label>数量<input name="数量" type="number" min="0" step="0.01" value="${esc(sQty)}" placeholder="如 2" /></label>
+      <label>单位<input name="单位" class="chip-value" value="${esc(sUnit)}" readonly placeholder="随所选产品库存自动带出" /></label>
+      <div class="sales-col-span" data-unit-chips-wrap></div>
+    </div>` : '';
   // 客户在索样页填写的资料在展开面板里也原样列一份，处理时不用再回表格里找地址
   const sampleSubmitted = (isSample && of) ? `
     <h4 style="margin:0 0 8px">客户提交的索样资料</h4>
@@ -2403,11 +2414,11 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
     <div class="form-grid">
       <label>处理方式<input name="处理方式" type="text" value="${esc(methodVal)}" required /></label>
       <label>承运公司<select name="承运公司" required>${carrierOpts}</select></label>
-      <label>发出地点<input name="发出地点" list="dl-ship-places" value="${esc(placeVal)}" placeholder="默认取货物所在仓库，可输入新地点" /><span class="muted">${srcPlace ? `自动读取货物所在仓库：${esc(srcPlace)}` : '可输入新地点，提交后自动加入词条'}</span></label>
+      ${isSample ? '' : `<label>发出地点<input name="发出地点" list="dl-ship-places" value="${esc(placeVal)}" placeholder="默认取货物所在仓库，可输入新地点" /><span class="muted">${srcPlace ? `自动读取货物所在仓库：${esc(srcPlace)}` : '可输入新地点，提交后自动加入词条'}</span></label>`}
       <label>运单号<input name="运单号" type="text" value="${esc(trackingVal)}" placeholder="可后补" /></label>
       <label>备注<input name="备注" type="text" value="${esc(noteVal)}" placeholder="可留空" /></label>
     </div>
-    <div data-place-chips-wrap></div>
+    ${isSample ? '' : '<div data-place-chips-wrap></div>'}
     <p class="muted">信息可先留空直接提交，未填项会留在本页红字提醒「缺少：…」，随时点「继续填写」补全；补全后自动移入发货历史记录。</p>
     ${isSample ? '<p class="muted">发样只记录历史与统计，不扣减主库存。</p>' : ''}
     <div class="form-actions"><button type="button" class="btn btn-primary" data-process-submit="${esc(key)}">${shipDone ? '保存填写' : '确认并提交'}</button><button type="button" class="btn btn-ghost" data-process-cancel="${esc(key)}">收起</button></div>
@@ -2450,42 +2461,100 @@ function buildStockByPlace(bondedRows, shRows, suppRows) {
   Object.entries(map).forEach(([k, v]) => { out[k] = Array.from(v).sort((a, b) => a.localeCompare(b, 'zh')); });
   return out;
 }
-// 绑定「发出地点 / 库存产品」滑动选择框：点击即填入，切换发出地点时刷新该地点可选的库存产品
+// 在「地点 → 产品」基础上带上库存单位与数量：发样时选产品后自动带出单位，避免手填错单位
+function buildStockDetailByPlace(bondedRows, shRows, suppRows) {
+  const out = {};
+  const add = (place, row) => {
+    const p = String(place || '').trim();
+    const f = (row && row.fields) || row || {};
+    const n = String(f['产品名称'] || '').trim();
+    if (!p || !n) return;
+    const unit = String(f['数量单位'] || f['规格单位'] || '').trim();
+    const box = (out[p] = out[p] || {});
+    const rec = (box[n] = box[n] || { units: [], qty: 0 });
+    if (unit && !rec.units.includes(unit)) rec.units.push(unit);
+    rec.qty = Math.round((rec.qty + (Number(row && row.qty) || 0)) * 1000) / 1000;
+  };
+  (bondedRows || []).forEach((r) => { add('保税仓', r); add('保税仓库', r); });
+  (shRows || []).forEach((r) => { add('上海仓', r); add('上海仓库', r); });
+  (suppRows || []).forEach((r) => add((r.fields || {})['仓库'], r));
+  return out;
+}
+// 绑定「发出地点 / 库存产品 / 单位」滑动选择：发样时逐级点选，单位随库存自动带出
 function bindChipSliders(root) {
+  // 地点候选：字典与历史发货地点 + 当前库存里出现的地点（保证保税仓/上海仓/补充仓都能选到）
+  const placeList = Array.from(new Set([...(state.shipPlaces || []), ...Object.keys(state.stockByPlace || {})])).sort((a, b) => a.localeCompare(b, 'zh'));
   root.querySelectorAll('[data-process-panel], .ship-edit').forEach((panel) => {
     const placeInput = panel.querySelector('[name="发出地点"], [data-ship-field="发出地点"]');
+    const prodInput = panel.querySelector('[name="产品名称"]');
+    const unitInput = panel.querySelector('[name="单位"]');
     const placeBox = panel.querySelector('[data-place-chips-wrap]');
     const prodBox = panel.querySelector('[data-prod-chips-wrap]');
-    if (placeBox) placeBox.innerHTML = chipSliderHtml(state.shipPlaces, 'data-place-chip', '暂无发出地点词条，可直接输入');
-    const fillProds = () => {
+    const unitBox = panel.querySelector('[data-unit-chips-wrap]');
+    const mark = (box, input, attr) => {
+      if (!box || !input) return;
+      box.querySelectorAll(`[${attr}]`).forEach((b) => b.classList.toggle('chip-active', b.getAttribute(attr) === String(input.value || '').trim()));
+    };
+    if (placeBox) placeBox.innerHTML = placeList.length
+      ? chipSliderHtml(placeList, 'data-place-chip', '')
+      : `<div class="chip-slider-label muted">暂无可选发出地点</div>`;
+    const fillUnits = () => {
+      if (!unitBox) return;
+      const place = String((placeInput && placeInput.value) || '').trim();
+      const prod = String((prodInput && prodInput.value) || '').trim();
+      if (!prod) { unitBox.innerHTML = ''; return; }
+      const detail = ((state.stockDetailByPlace || {})[place] || {})[prod] || null;
+      const units = detail ? detail.units : [];
+      if (!units.length) {
+        unitBox.innerHTML = '<div class="chip-slider-label muted">该产品在所选地点没有登记单位，请到仓库库存明细核对</div>';
+        return;
+      }
+      unitBox.innerHTML = `<div class="chip-slider-label muted">库存单位（点击选择）：</div>${chipSliderHtml(units, 'data-unit-chip', '')}`;
+      unitBox.querySelectorAll('[data-unit-chip]').forEach((b) => {
+        b.onclick = () => { if (unitInput) { unitInput.value = b.dataset.unitChip; mark(unitBox, unitInput, 'data-unit-chip'); } };
+      });
+      if (unitInput && units.length === 1) unitInput.value = units[0];
+      mark(unitBox, unitInput, 'data-unit-chip');
+    };
+    const fillProds = (clearStale) => {
       if (!prodBox) return;
       const place = String((placeInput && placeInput.value) || '').trim();
       const list = (state.stockByPlace || {})[place] || [];
-      prodBox.innerHTML = list.length
-        ? `<div class="chip-slider-label muted">${esc(place)} 现有库存产品（点击快速选择）：</div>${chipSliderHtml(list, 'data-prod-chip', '')}`
-        : `<div class="chip-slider-label muted">${place ? `${esc(place)} 暂无库存产品，可直接输入样品名称` : '先填写发出地点，即可快速选择该地点现有库存产品'}</div>`;
+      if (!list.length) {
+        prodBox.innerHTML = `<div class="chip-slider-label muted">${place ? `${esc(place)} 暂无库存产品，无法选择样品` : '先选择发出地点，再从该地点的库存产品中勾选'}</div>`;
+        return;
+      }
+      prodBox.innerHTML = `<div class="chip-slider-label muted">${esc(place)} 现有库存产品（点击勾选）：</div>${chipSliderHtml(list, 'data-prod-chip', '')}`;
+      // 仅在用户切换地点时清理已选产品（避免换仓后仍挂着别处货物）；打开已有记录时保留原值
+      if (clearStale && prodInput && String(prodInput.value || '').trim() && !list.includes(String(prodInput.value).trim())) {
+        prodInput.value = '';
+        if (unitInput) unitInput.value = '';
+      }
       prodBox.querySelectorAll('[data-prod-chip]').forEach((b) => {
         b.onclick = () => {
-          const input = panel.querySelector('[name="产品名称"]');
-          if (input) { input.value = b.dataset.prodChip; input.dispatchEvent(new Event('input', { bubbles: true })); }
+          if (prodInput) prodInput.value = b.dataset.prodChip;
+          mark(prodBox, prodInput, 'data-prod-chip');
+          fillUnits();
         };
       });
+      mark(prodBox, prodInput, 'data-prod-chip');
     };
-    fillProds();
     if (placeBox) {
       placeBox.querySelectorAll('[data-place-chip]').forEach((b) => {
         b.onclick = () => {
-          if (placeInput) {
-            placeInput.value = b.dataset.placeChip;
-            placeInput.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-          fillProds();
+          if (placeInput) placeInput.value = b.dataset.placeChip;
+          mark(placeBox, placeInput, 'data-place-chip');
+          fillProds(true);
+          fillUnits();
         };
       });
+      mark(placeBox, placeInput, 'data-place-chip');
     }
+    fillProds();
+    fillUnits();
     if (placeInput) {
-      placeInput.addEventListener('input', fillProds);
-      placeInput.addEventListener('change', fillProds);
+      placeInput.addEventListener('input', () => { fillProds(true); fillUnits(); });
+      placeInput.addEventListener('change', () => { fillProds(true); fillUnits(); });
     }
   });
 }
@@ -3777,6 +3846,7 @@ async function renderSampleApply(c) {
     ]);
     // 发出地点 → 现有库存产品：发样时点击 chip 即可快速选择该仓库现有的样品
     state.stockByPlace = buildStockByPlace(bStock, sStock, pStock);
+    state.stockDetailByPlace = buildStockDetailByPlace(bStock, sStock, pStock);
     const sampleNotices = (notices || []).filter((r) => notificationCategory(r) === 'sample');
     const unread = sampleNotices.filter((r) => r.fields['已读'] !== '是');
     if (strip) {
