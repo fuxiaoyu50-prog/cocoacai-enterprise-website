@@ -1190,11 +1190,13 @@ const gzCache = new Map(); // 按「文件路径:长度」缓存 gzip 结果，�
 function sendAsset(req, res, filePath, buf) {
   const ext = path.extname(filePath).toLowerCase();
   const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
-  // HTML 每次校验；后台工作台（/app）与商城（/shop）的脚本/样式也每次校验，保证部署后立即生效；官网静态资源走短缓存
+  // HTML / JS / CSS / JSON 每次都要校验（走 304），避免部署文案或脚本更新后浏览器仍用旧缓存；
+  // 图片、字体等二进制资源仍走短缓存
   const isAppAsset = String(req.url || '').startsWith('/app') || String(req.url || '').startsWith('/shop');
-  headers['Cache-Control'] = (ext === '.html' || isAppAsset) ? 'no-cache' : 'public, max-age=600';
-  // 轻量 ETag：内容长度变化即失效，配合 no-cache 让重复访问走 304，不必重下整包
-  headers['ETag'] = `"${buf.length.toString(16)}"`;
+  const mustRevalidate = ext === '.html' || ext === '.js' || ext === '.css' || ext === '.json';
+  headers['Cache-Control'] = (mustRevalidate || isAppAsset) ? 'no-cache' : 'public, max-age=600';
+  // ETag 用内容摘要（不再只看长度，避免长度相同但内容变化时误判未更新）
+  headers['ETag'] = `"${require('crypto').createHash('sha1').update(buf).digest('hex').slice(0, 20)}"`;
   if (String(req.headers['if-none-match'] || '') === headers['ETag']) {
     delete headers['Content-Type'];
     res.writeHead(304, headers);
