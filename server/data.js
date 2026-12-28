@@ -29,6 +29,8 @@ const TABLES = {
   // 客户档案与跟进记录（表 ID 首次使用时自动创建并记入字典「系统表ID」）
   crm_customers: process.env.TABLE_CRM_CUSTOMERS || '',
   crm_followups: process.env.TABLE_CRM_FOLLOWUPS || '',
+  // 产品资料库（COA / 检测报告 / 报关单等，内部使用；表 ID 首次使用时自动创建并记入字典「系统表ID」）
+  product_docs: process.env.TABLE_PRODUCT_DOCS || '',
   // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
   shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
   shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
@@ -57,6 +59,8 @@ const PERMISSIONS = [
   { key: 'shop', label: '氧芙商城（商品/订单/客户）' },
   { key: 'crm_view', label: '客户与跟进（查看）' },
   { key: 'crm_edit', label: '客户与跟进（编辑）' },
+  { key: 'doc_view', label: '产品资料（查看/下载）' },
+  { key: 'doc_edit', label: '产品资料（上传/作废）' },
 ];
 const ALL_PERM_KEYS = PERMISSIONS.map((p) => p.key);
 // 岗位标签（角色 key → 中文名），前端展示与下拉均以此为唯一口径
@@ -72,12 +76,12 @@ const ROLE_LABELS = {
 const ROLE_KEYS = Object.keys(ROLE_LABELS);
 // 各岗位的默认权限（可在「权限管理」随时改；super 由「是否超管」标记，永远全权限）
 const DEFAULT_PERMS_BY_ROLE = {
-  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop', 'crm_view', 'crm_edit'],
-  client_manager: ['crm_view', 'crm_edit', 'sales', 'ship_apply', 'stats'],
-  designer: ['product_edit', 'shop', 'stats'],
-  warehouse: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'stock_status', 'stats'],
-  production_manager: ['production', 'ship_apply', 'stats'],
-  bonded: ['bonded_edit', 'ship_apply', 'stats'],
+  admin: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'audit', 'stats', 'register', 'sales', 'production', 'product_edit', 'stock_status', 'shop', 'crm_view', 'crm_edit', 'doc_view', 'doc_edit'],
+  client_manager: ['crm_view', 'crm_edit', 'sales', 'ship_apply', 'stats', 'doc_view', 'doc_edit'],
+  designer: ['product_edit', 'shop', 'stats', 'doc_view'],
+  warehouse: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'stock_status', 'stats', 'doc_view', 'doc_edit'],
+  production_manager: ['production', 'ship_apply', 'stats', 'doc_view'],
+  bonded: ['bonded_edit', 'ship_apply', 'stats', 'doc_view'],
   super: ALL_PERM_KEYS.slice(),
 };
 const SUPER_USERNAME = '傅小渝';
@@ -5019,6 +5023,196 @@ async function crmOverview() {
   };
 }
 
+// ---------- 产品资料库（内部使用：COA / 检测报告 / 报关单等） ----------
+// 资料与产品的绑定精度：产品名称 + 供应商（同名不同供应商视为不同产品，供应商必填）。
+// 文件本体存飞书附件字段；file_token 只在服务端使用，任何响应 JSON 都不下发前端。
+const DOC_TYPES = ['COA', '检测报告', '报关单', 'MSDS', '规格书', '生产许可', '其他'];
+const DOC_ALLOWED_EXTS = ['pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'xls', 'doc', 'docx'];
+const DOC_MAX_BYTES = 20 * 1024 * 1024;
+const DOC_FIELDS = [
+  ['资料名称', 1], ['资料类型', 1], ['产品名称', 1], ['供应商', 1], ['批次号', 1],
+  ['货柜号', 1], ['签发日期', 1], ['有效期至', 1], ['文件', 17], ['文件名', 1],
+  ['大小KB', 2], ['可见范围', 1], ['备注', 1], ['上传人', 1], ['上传时间', 1], ['作废', 1],
+];
+// 扩展名白名单（大小写不敏感；无扩展名一律拒绝）
+function isAllowedDocFile(name) {
+  const m = String(name == null ? '' : name).trim().match(/\.([A-Za-z0-9]+)$/);
+  if (!m) return false;
+  return DOC_ALLOWED_EXTS.includes(m[1].toLowerCase());
+}
+// 纯函数：按关键词 / 类型 / 产品 / 供应商过滤，默认排除已作废资料（便于单测）
+function filterDocs(list, opt) {
+  const o = opt || {};
+  const q = String(o.q == null ? '' : o.q).trim().toLowerCase();
+  const type = String(o.type == null ? '' : o.type).trim();
+  const product = String(o.product == null ? '' : o.product).trim().toLowerCase();
+  const supplier = String(o.supplier == null ? '' : o.supplier).trim().toLowerCase();
+  return (Array.isArray(list) ? list : []).filter((d) => {
+    if (!d) return false;
+    const voided = d.voided === true || String(d['作废'] == null ? '' : d['作废']).trim() === '是';
+    if (!o.includeVoided && voided) return false;
+    if (type && String(d.type || '') !== type) return false;
+    if (product && String(d.product || '').toLowerCase() !== product) return false;
+    if (supplier && String(d.supplier || '').toLowerCase() !== supplier) return false;
+    if (q) {
+      const hay = [d.name, d.product, d.batch, d.container, d.note]
+        .map((v) => String(v == null ? '' : v).toLowerCase()).join('\n');
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+// 资料库表：与客户档案表共用同一套「环境变量 → 字典缓存 → 首次建表」机制
+function ensureProductDocsTable() {
+  return ensureCrmTable('product_docs', '产品资料库', DOC_FIELDS);
+}
+// 记录 → 前端可见字段（不含 file_token）
+function docOfRow(rec) {
+  const f = (rec && rec.fields) || {};
+  return {
+    id: rec.record_id,
+    name: String(f['资料名称'] || ''),
+    type: String(f['资料类型'] || ''),
+    product: String(f['产品名称'] || ''),
+    supplier: String(f['供应商'] || ''),
+    batch: String(f['批次号'] || ''),
+    container: String(f['货柜号'] || ''),
+    issuedAt: String(f['签发日期'] || ''),
+    expiresAt: String(f['有效期至'] || ''),
+    fileName: String(f['文件名'] || ''),
+    sizeKB: Number(f['大小KB']) || 0,
+    scope: String(f['可见范围'] || '内部'),
+    note: String(f['备注'] || ''),
+    uploader: String(f['上传人'] || ''),
+    uploadedAt: String(f['上传时间'] || ''),
+    voided: String(f['作废'] || '') === '是',
+  };
+}
+// 从附件字段值里取 file_token（兼容附件数组 / 纯 token 文本）
+function docFileTokenOf(v) {
+  if (!v) return '';
+  const list = Array.isArray(v) ? v : [v];
+  for (const it of list) {
+    if (typeof it === 'string' && it) return it.trim();
+    if (it && typeof it === 'object') {
+      const tok = it.file_token || it.fileToken || it.token;
+      if (tok) return String(tok);
+    }
+  }
+  return '';
+}
+// 表单字段校验与归一（纯函数，便于单测）
+function normalizeDocFields(input) {
+  const f = input || {};
+  const cut = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const product = cut(f['产品名称'], 80);
+  if (!product) throw new Error('请填写产品名称');
+  const supplier = cut(f['供应商'], 80);
+  if (!supplier) throw new Error('请填写供应商');
+  const type = cut(f['资料类型'], 20) || '其他';
+  if (!DOC_TYPES.includes(type)) throw new Error(`资料类型只能选择：${DOC_TYPES.join(' / ')}`);
+  const issuedAt = cut(f['签发日期'], 10);
+  if (issuedAt && !isDateStr(issuedAt)) throw new Error('签发日期格式应为 YYYY-MM-DD');
+  const expiresAt = cut(f['有效期至'], 10);
+  if (expiresAt && !isDateStr(expiresAt)) throw new Error('有效期至格式应为 YYYY-MM-DD');
+  const name = cut(f['资料名称'], 80) || `${product} ${type}`;
+  return {
+    资料名称: name,
+    资料类型: type,
+    产品名称: product,
+    供应商: supplier,
+    批次号: cut(f['批次号'], 60),
+    货柜号: cut(f['货柜号'], 60),
+    签发日期: issuedAt,
+    有效期至: expiresAt,
+    可见范围: '内部',
+    备注: cut(f['备注'], 500),
+  };
+}
+// 资料列表：按上传时间倒序，支持关键词 / 类型 / 产品 / 供应商过滤
+async function listDocs(opt) {
+  await ensureProductDocsTable();
+  const rows = await lark.listRecords(TABLES.product_docs);
+  const list = rows.map(docOfRow).filter((d) => d.name || d.product);
+  list.sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+  return filterDocs(list, opt);
+}
+// 上传资料：校验 + 传飞书附件 + 写记录 + 留痕
+async function saveDoc(user, fields, file) {
+  const actor = (user && user.username) || 'system';
+  const norm = normalizeDocFields(fields);
+  const fileName = String((file && file.name) || '').trim();
+  if (!fileName) throw new Error('请选择要上传的文件');
+  if (!isAllowedDocFile(fileName)) {
+    throw new Error(`文件类型不支持，仅支持 ${DOC_ALLOWED_EXTS.map((x) => x.toUpperCase()).join(' / ')}`);
+  }
+  const buf = file && file.buf;
+  if (!buf || !buf.length) throw new Error('文件内容为空，请重新选择文件');
+  if (buf.length > DOC_MAX_BYTES) throw new Error(`文件不能超过 ${Math.floor(DOC_MAX_BYTES / 1024 / 1024)}MB`);
+  await ensureProductDocsTable();
+  let token = '';
+  try {
+    token = await lark.uploadMedia(fileName, buf, (file && file.type) || '');
+  } catch (e) {
+    throw new Error(`附件上传失败，请稍后重试：${e.message}`);
+  }
+  if (!token) throw new Error('附件上传失败：未返回文件标识');
+  const uploader = actor;
+  const uploadedAt = nowISO();
+  const sizeKB = Math.max(1, Math.round(buf.length / 1024));
+  const rec = await lark.createRecord(TABLES.product_docs, {
+    ...norm,
+    文件: [{ file_token: token }],
+    文件名: fileName,
+    大小KB: sizeKB,
+    上传人: uploader,
+    上传时间: uploadedAt,
+    作废: '',
+  });
+  await audit(actor, 'doc_upload', `${norm['产品名称']} / ${norm['供应商']}`, `${norm['资料名称']}（${fileName}）`);
+  return docOfRow({
+    record_id: (rec && rec.record_id) || '',
+    fields: { ...norm, 文件名: fileName, 大小KB: sizeKB, 上传人: uploader, 上传时间: uploadedAt, 作废: '' },
+  });
+}
+// 下载资料：服务端取附件 file_token 后回传字节流
+async function getDocFile(user, recordId) {
+  await ensureProductDocsTable();
+  const id = String(recordId == null ? '' : recordId).trim();
+  if (!id) throw new Error('缺少资料记录 ID');
+  // 附件字段经 normalizeCell 会退化成空串，这里读原始记录才能拿到 file_token
+  const rec = await lark.getRawFields(TABLES.product_docs, id);
+  if (!rec) throw new Error('资料不存在或已被删除');
+  const token = docFileTokenOf(rec.fields['文件']);
+  if (!token) throw new Error('该资料没有可下载的文件');
+  const fileName = String(rec.fields['文件名'] || '').trim() || '产品资料';
+  const buf = await lark.downloadMedia(token);
+  await audit(
+    (user && user.username) || 'system',
+    'doc_download',
+    `${String(rec.fields['产品名称'] || '')} / ${String(rec.fields['供应商'] || '')}`,
+    fileName,
+  );
+  return { buf, fileName };
+}
+// 作废资料：只打标记 + 备注原因，不做物理删除
+async function voidDoc(user, recordId, reason) {
+  await ensureProductDocsTable();
+  const id = String(recordId == null ? '' : recordId).trim();
+  if (!id) throw new Error('缺少资料记录 ID');
+  const actor = (user && user.username) || 'system';
+  const rec = await lark.getRecord(TABLES.product_docs, id);
+  if (!rec) throw new Error('资料不存在或已被删除');
+  if (String(rec.fields['作废'] || '') === '是') throw new Error('该资料已作废');
+  const why = String(reason == null ? '' : reason).trim().slice(0, 200);
+  const oldNote = String(rec.fields['备注'] || '');
+  const stamp = todayStr();
+  const note = `${oldNote ? `${oldNote}；` : ''}【已作废】${why || '未填写原因'}（${actor} ${stamp}）`.slice(0, 500);
+  await lark.updateRecord(TABLES.product_docs, id, { 作废: '是', 备注: note });
+  await audit(actor, 'doc_void', `${String(rec.fields['产品名称'] || '')} / ${String(rec.fields['供应商'] || '')}`, `${String(rec.fields['资料名称'] || id)}：${why || '未填写原因'}`);
+  return { ok: true, id };
+}
+
 module.exports = {
   TABLES,
   PERMISSIONS,
@@ -5136,6 +5330,18 @@ module.exports = {
   saveCrmProject,
   advanceCrmProject,
   deleteCrmProject,
+  // 产品资料库
+  DOC_TYPES,
+  DOC_ALLOWED_EXTS,
+  DOC_MAX_BYTES,
+  isAllowedDocFile,
+  filterDocs,
+  normalizeDocFields,
+  docOfRow,
+  listDocs,
+  saveDoc,
+  getDocFile,
+  voidDoc,
   publicWebsiteCatalog,
   adminListWebsiteCatalog,
   listPublicWebsiteCatalog,

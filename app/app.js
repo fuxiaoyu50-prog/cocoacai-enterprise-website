@@ -13,6 +13,7 @@ const state = {
   stockByPlace: {}, // 发出地点 → 该地点现有库存产品列表（发样时快速选择样品）
   stockDetailByPlace: {}, // 发出地点 → 产品 → { units: 单位数组, qty: 现有数量 }（发样时自动带出单位）
   packaging: {}, // 产品名称 → 包装规格列表（含拆零关系，来自 /api/packaging）
+  docsFilter: { q: '', type: '' }, // 产品资料：搜索关键词与类型筛选
 };
 
 const PERMISSIONS = [
@@ -33,6 +34,8 @@ const PERMISSIONS = [
   { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
   { key: 'crm_view', label: '客户与跟进（查看）' },
   { key: 'crm_edit', label: '客户与跟进（编辑）' },
+  { key: 'doc_view', label: '产品资料（查看/下载）' },
+  { key: 'doc_edit', label: '产品资料（上传/作废）' },
 ];
 
 // 每包装折合 kg：带重量单位的规格先换算成 kg 再取数（950g/瓶 → 0.95、500克/袋 → 0.5、1.02kg/包 → 1.02、2吨/车 → 2000）
@@ -406,6 +409,8 @@ const NAV = [
       },
     ],
   },
+  // 产品资料库：内部使用，按产品 + 供应商归档 COA / 检测报告 / 报关单等（不对外公开）
+  { key: 'docs', label: '产品资料', perm: 'doc_view' },
   {
     group: '系统设置',
     collapsed: true,
@@ -890,6 +895,7 @@ function renderContent() {
     case 'crm_customers': return renderCrmCustomers(c);
     case 'crm_projects': return renderCrmProjects(c);
     case 'crm_followups': return renderCrmFollowups(c);
+    case 'docs': return renderDocs(c);
     default:
       if (MODULES[state.view]) return renderTableModule(c, MODULES[state.view]);
       c.innerHTML = '<div class="empty">暂无可访问的模块，请联系管理员分配权限</div>';
@@ -5641,4 +5647,254 @@ function openCrmProjectForm(c, project, customers) {
     }
   };
   if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- 产品资料库（内部使用：COA / 检测报告 / 报关单等，不对外公开） ----------
+// 资料按「产品名称 + 供应商」绑定（同名不同供应商视为不同产品）；文件存在飞书附件字段，
+// 前端只拿站内下载地址，file_token 不会出现在任何响应里。
+const DOC_TYPES = ['COA', '检测报告', '报关单', 'MSDS', '规格书', '生产许可', '其他'];
+const DOC_ALLOWED_EXTS = ['pdf', 'jpg', 'jpeg', 'png', 'xlsx', 'xls', 'doc', 'docx'];
+const DOC_MAX_KB = 20 * 1024;
+const DOC_ACCEPT = DOC_ALLOWED_EXTS.map((x) => `.${x}`).join(',');
+function docsCanEdit() { return hasPerm('doc_edit'); }
+function isAllowedDocFile(name) {
+  const m = String(name || '').trim().match(/\.([A-Za-z0-9]+)$/);
+  return !!m && DOC_ALLOWED_EXTS.includes(m[1].toLowerCase());
+}
+// 表单提交（multipart）：不能复用只发 JSON 的 api()，单独走 FormData
+async function apiForm(path, formData) {
+  const headers = {};
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  let res;
+  try {
+    res = await fetch(path, { method: 'POST', headers, body: formData });
+  } catch (e) {
+    throw new Error('网络异常：' + (e.message || '上传失败'));
+  }
+  if (res.status === 401) { logout(); throw new Error('登录已过期，请重新登录'); }
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(result.error || '上传失败 ' + res.status);
+  invalidateApiCache();
+  return result;
+}
+// 附件下载：接口需要登录态，只能先取 blob 再触发浏览器下载（手机端同样可用）
+async function apiDownload(path, fileName) {
+  const headers = {};
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  let res;
+  try {
+    res = await fetch(path, { headers });
+  } catch (e) {
+    throw new Error('网络异常：' + (e.message || '下载失败'));
+  }
+  if (res.status === 401) { logout(); throw new Error('登录已过期，请重新登录'); }
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    throw new Error(d.error || '下载失败 ' + res.status);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || '产品资料';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+// 有效期提示：已过期 / 30 天内即将到期
+function docExpiryHtml(expiresAt) {
+  const d = String(expiresAt || '').slice(0, 10);
+  if (!d) return '<span class="muted">未填写</span>';
+  const t = Date.parse(`${d}T00:00:00+08:00`);
+  if (isNaN(t)) return esc(d);
+  const days = Math.round((t - Date.parse(`${bjTodayStr()}T00:00:00+08:00`)) / 86400000);
+  if (days < 0) return `${esc(d)}<span class="doc-expire doc-expire-err">已过期</span>`;
+  if (days <= 30) return `${esc(d)}<span class="doc-expire doc-expire-warn">即将到期</span>`;
+  return esc(d);
+}
+function docUploadTimeText(v) {
+  const d = parseTime(v);
+  if (!d) return '';
+  return `${bjDateStr(d)} ${bjTimeStr(d).slice(0, 5)}`;
+}
+function renderDocCards(box, rows, reload) {
+  box.classList.remove('muted');
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty">暂无资料<br/><span class="muted">换个类型或关键词再试，也可以点「上传资料」新增</span></div>';
+    return;
+  }
+  box.innerHTML = rows.map((d) => {
+    const bc = [d.batch, d.container].filter(Boolean).join(' / ');
+    return `<div class="doc-card">
+      <div class="doc-card-head"><b class="doc-name">${esc(d.name)}</b><span class="doc-type">${esc(d.type || '其他')}</span></div>
+      <div class="doc-meta"><span>产品</span><em>${esc(d.product || '—')}</em></div>
+      <div class="doc-meta"><span>供应商</span><em>${esc(d.supplier || '—')}</em></div>
+      ${bc ? `<div class="doc-meta"><span>批次/货柜</span><em>${esc(bc)}</em></div>` : ''}
+      <div class="doc-meta"><span>签发/有效期</span><em>${d.issuedAt ? esc(d.issuedAt) : '—'} / ${docExpiryHtml(d.expiresAt)}</em></div>
+      <div class="doc-meta"><span>文件</span><em class="doc-file">${esc(d.fileName || '—')}${d.sizeKB ? ` · ${fmtNum(d.sizeKB)}KB` : ''}</em></div>
+      <div class="doc-meta"><span>上传</span><em>${esc(d.uploader || '—')} ${esc(docUploadTimeText(d.uploadedAt))}</em></div>
+      ${d.note ? `<div class="doc-note">${esc(d.note)}</div>` : ''}
+      <div class="doc-actions">
+        <button type="button" class="mini" data-doc-down="${esc(d.id)}" data-doc-name="${esc(d.fileName || d.name)}">下载</button>
+        ${docsCanEdit() ? `<button type="button" class="mini danger" data-doc-void="${esc(d.id)}">作废</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('[data-doc-down]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await apiDownload(`/api/docs/${encodeURIComponent(b.dataset.docDown)}/download`, b.dataset.docName);
+      } catch (e) { toast(e.message, true); }
+      b.disabled = false;
+    };
+  });
+  box.querySelectorAll('[data-doc-void]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('确认作废该资料？作废后不再出现在列表中，记录仍保留可追溯。')) return;
+      const reason = prompt('作废原因（可留空）', '');
+      if (reason === null) return;
+      try {
+        await api(`/api/docs/${encodeURIComponent(b.dataset.docVoid)}/void`, { method: 'POST', body: { 原因: reason || '' } });
+        toast('资料已作废');
+        reload();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+async function renderDocs(c) {
+  const st = state.docsFilter;
+  c.innerHTML = `<h2>产品资料</h2>
+    <p class="muted" style="margin:0 0 12px">内部资料库：COA / 检测报告 / 报关单等产品文件，按「产品名称 + 供应商」归档，仅内部账号可查看与下载，不对外公开。</p>
+    <div class="card">
+      <div class="grid-head">
+        <div><b>资料检索</b><span class="muted">可搜索资料名称 / 产品名称 / 批次号 / 货柜号 / 备注</span></div>
+        <div class="grid-tools">${docsCanEdit() ? '<button class="btn btn-primary" id="doc-upload-open">＋ 上传资料</button>' : ''}</div>
+      </div>
+      <div class="audit-filter"><input type="search" id="doc-q" class="search-input" value="${esc(st.q)}" placeholder="输入关键词搜索资料" autocomplete="off" /></div>
+      <div class="chip-slider" id="doc-type-chips"></div>
+      <div class="muted" id="doc-summary"></div>
+      <div id="doc-list" class="doc-grid muted">加载中…</div>
+    </div>
+    <div id="doc-upload-host"></div>
+    <datalist id="doc-product-list"></datalist>
+    <datalist id="doc-supplier-list"></datalist>`;
+  const chips = document.getElementById('doc-type-chips');
+  // 输入防抖 300ms，并用序号丢弃过期响应，避免慢请求覆盖新结果
+  let seq = 0;
+  const load = async () => {
+    const box = document.getElementById('doc-list');
+    if (!box) return;
+    const mine = ++seq;
+    box.classList.add('muted');
+    box.innerHTML = '加载中…';
+    const qs = new URLSearchParams();
+    if (st.q) qs.set('q', st.q);
+    if (st.type) qs.set('type', st.type);
+    let rows;
+    try {
+      rows = await api(`/api/docs?${qs.toString()}`);
+    } catch (e) {
+      if (mine !== seq) return;
+      box.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+      return;
+    }
+    if (mine !== seq) return;
+    renderDocCards(box, rows || [], load);
+    const sum = document.getElementById('doc-summary');
+    if (sum) sum.textContent = (rows && rows.length) ? `共 ${rows.length} 份资料` : '暂无匹配资料';
+  };
+  const renderChips = () => {
+    if (!chips) return;
+    chips.innerHTML = ['', ...DOC_TYPES]
+      .map((t) => `<button type="button" class="chip${st.type === t ? ' chip-active' : ''}" data-doc-type="${esc(t)}">${esc(t || '全部')}</button>`)
+      .join('');
+    chips.querySelectorAll('[data-doc-type]').forEach((b) => {
+      b.onclick = () => { st.type = b.dataset.docType; renderChips(); load(); };
+    });
+  };
+  const qi = document.getElementById('doc-q');
+  if (qi) {
+    let timer = null;
+    qi.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { st.q = qi.value.trim(); load(); }, 300);
+    });
+  }
+  const openBtn = document.getElementById('doc-upload-open');
+  if (openBtn) openBtn.onclick = () => openDocUpload(load);
+  renderChips();
+  // 产品 / 供应商联想词条：产品取历史记录 + 字典，供应商取字典「供应商」
+  Promise.all([
+    api('/api/dict/产品名称').catch(() => []),
+    api('/api/dict/供应商').catch(() => []),
+  ]).then(([pd, sd]) => {
+    const products = Array.from(new Set([...(state.productNames || []), ...(pd || [])])).sort();
+    const suppliers = (sd || []).slice().sort();
+    const pl = document.getElementById('doc-product-list');
+    const sl = document.getElementById('doc-supplier-list');
+    if (pl) pl.innerHTML = products.map((v) => `<option value="${esc(v)}"></option>`).join('');
+    if (sl) sl.innerHTML = suppliers.map((v) => `<option value="${esc(v)}"></option>`).join('');
+  });
+  await load();
+}
+// 上传弹层：沿用项目既有 .modal / .form-grid 样式
+function openDocUpload(reload) {
+  if (!docsCanEdit()) return;
+  const host = document.getElementById('doc-upload-host');
+  if (!host) return;
+  host.innerHTML = `<div class="modal-mask" id="doc-modal">
+    <div class="doc-modal-card">
+      <div class="modal-head"><strong>上传产品资料</strong><button type="button" class="mini" id="doc-modal-close">✕</button></div>
+      <div class="modal-body">
+        <form class="form-grid" id="doc-form">
+          <label>资料类型 *<select name="资料类型">${DOC_TYPES.map((t, i) => `<option value="${esc(t)}"${i === 0 ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+          <label>产品名称 *<input name="产品名称" list="doc-product-list" required maxlength="80" placeholder="如：HPP冷压巴西莓浆" /></label>
+          <label>供应商 *<input name="供应商" list="doc-supplier-list" required maxlength="80" placeholder="如：ECO FOODS" /></label>
+          <label>资料名称<input name="资料名称" maxlength="80" placeholder="留空自动用「产品名称 + 类型」" /></label>
+          <label>批次号<input name="批次号" maxlength="60" placeholder="有则填写" /></label>
+          <label>货柜号<input name="货柜号" maxlength="60" placeholder="有则填写" /></label>
+          <label>签发日期<input name="签发日期" type="date" /></label>
+          <label>有效期至<input name="有效期至" type="date" /></label>
+          <label class="sales-col-span">备注<textarea name="备注" rows="2" maxlength="500"></textarea></label>
+          <label class="sales-col-span">文件 *（PDF / JPG / PNG / Excel / Word，不超过 20MB）<input name="file" type="file" accept="${DOC_ACCEPT}" required /></label>
+        </form>
+        <div class="modal-foot"><button type="button" class="btn btn-ghost" id="doc-cancel">取消</button><button type="button" class="btn btn-primary" id="doc-submit">上传</button></div>
+        <div class="err" id="doc-err"></div>
+      </div>
+    </div>
+  </div>`;
+  const mask = document.getElementById('doc-modal');
+  const form = document.getElementById('doc-form');
+  const errEl = document.getElementById('doc-err');
+  const submit = document.getElementById('doc-submit');
+  const close = () => { if (mask) mask.remove(); };
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+  document.getElementById('doc-modal-close').onclick = close;
+  document.getElementById('doc-cancel').onclick = close;
+  form.onsubmit = (e) => { e.preventDefault(); submit.click(); };
+  submit.onclick = async () => {
+    errEl.textContent = '';
+    const fd = new FormData(form);
+    const fileInput = form.querySelector('input[name="file"]');
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    if (!String(fd.get('产品名称') || '').trim()) { errEl.textContent = '请填写产品名称'; return; }
+    if (!String(fd.get('供应商') || '').trim()) { errEl.textContent = '请填写供应商'; return; }
+    if (!file) { errEl.textContent = '请选择要上传的文件'; return; }
+    if (!isAllowedDocFile(file.name)) { errEl.textContent = '仅支持 PDF / 图片 / Excel / Word 文件'; return; }
+    if (file.size > DOC_MAX_KB * 1024) { errEl.textContent = '文件不能超过 20MB'; return; }
+    submit.disabled = true;
+    submit.textContent = '上传中…';
+    try {
+      await apiForm('/api/docs', fd);
+      close();
+      toast('资料已上传');
+      reload();
+    } catch (e) {
+      errEl.textContent = e.message;
+      submit.disabled = false;
+      submit.textContent = '上传';
+    }
+  };
 }

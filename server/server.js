@@ -588,6 +588,136 @@ route('PUT', '/api/stock-status', h(async (req, res) => {
   send(res, 200, await data.saveStockStatus(user, body['产品名称'], body['供应商'], body['状态'], body['备注']));
 }));
 
+// ---------- 产品资料库（内部使用：COA / 检测报告 / 报关单等，不对外公开） ----------
+// multipart/form-data 解析（零依赖）：资料库上传字段较多，改为「字段 + 文件」一张表单提交，
+// 与历史「原始字节流 + query 文件名」的接口并存，互不影响。
+function parseMultipart(buf, boundary) {
+  const sep = Buffer.from(`--${boundary}`);
+  const out = { fields: {}, file: null };
+  let idx = buf.indexOf(sep);
+  while (idx >= 0) {
+    const start = idx + sep.length;
+    if (buf.subarray(start, start + 2).toString() === '--') break; // 结束分隔符
+    const next = buf.indexOf(sep, start);
+    if (next < 0) break;
+    // 每个 part 形如：\r\n<headers>\r\n\r\n<body>\r\n
+    const part = buf.subarray(start + 2, next - 2);
+    const headEnd = part.indexOf('\r\n\r\n');
+    if (headEnd >= 0) {
+      const head = part.subarray(0, headEnd).toString('utf8');
+      const body = part.subarray(headEnd + 4);
+      const nameMatch = head.match(/name="([^"]*)"/i);
+      const fileMatch = head.match(/filename="([^"]*)"/i);
+      const typeMatch = head.match(/content-type:\s*([^\r\n]+)/i);
+      if (fileMatch) {
+        const fileName = String(fileMatch[1] || '').split(/[\\/]/).pop();
+        if (fileName) out.file = { name: fileName, type: typeMatch ? typeMatch[1].trim() : '', buf: body };
+      } else if (nameMatch && nameMatch[1]) {
+        out.fields[nameMatch[1]] = body.toString('utf8');
+      }
+    }
+    idx = next;
+  }
+  return out;
+}
+function readMultipart(req, limit) {
+  const ctype = String(req.headers['content-type'] || '');
+  const m = ctype.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+  if (!/multipart\/form-data/i.test(ctype) || !m) {
+    return Promise.reject(new Error('请求格式应为 multipart/form-data'));
+  }
+  const boundary = String(m[1] || m[2] || '').trim();
+  if (!boundary) return Promise.reject(new Error('表单缺少分隔符'));
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let finished = false;
+    const fail = (message) => {
+      if (finished) return;
+      finished = true;
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.on('error', () => {});
+      req.resume();
+      reject(new Error(message));
+    };
+    function onData(c) {
+      size += c.length;
+      if (size > limit) { fail(`文件不能超过 ${Math.floor(limit / 1024 / 1024)}MB`); return; }
+      chunks.push(c);
+    }
+    function onEnd() {
+      if (finished) return;
+      finished = true;
+      try { resolve(parseMultipart(Buffer.concat(chunks, size), boundary)); }
+      catch (e) { reject(new Error(`表单解析失败：${e.message}`)); }
+    }
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', (e) => { if (!finished) { finished = true; reject(e); } });
+  });
+}
+// 与其它敏感附件一致：走 UPLOADS_ENABLED 总开关 + 上传并发闸门
+async function receiveMultipart(req) {
+  if (!UPLOADS_ENABLED) {
+    const e = new Error('附件上传功能暂未开放');
+    e.status = 403;
+    throw e;
+  }
+  if (!uploadGate.tryEnter()) {
+    const e = new Error('当前上传任务较多，请稍后重试');
+    e.status = 503;
+    throw e;
+  }
+  try {
+    return await readMultipart(req, data.DOC_MAX_BYTES + 1024 * 1024);
+  } finally {
+    uploadGate.leave();
+  }
+}
+// 下载：中文文件名按 RFC 5987 编码，ASCII 兜底名去掉非可打印字符
+function sendDownload(res, name, buf) {
+  const fileName = String(name || 'file').replace(/[\r\n"]/g, '_');
+  const fallback = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download';
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
+}
+route('GET', '/api/docs', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'doc_view');
+  if (!user) return;
+  const q = new URL(req.url, 'http://localhost').searchParams;
+  send(res, 200, await data.listDocs({
+    q: q.get('q') || '',
+    type: q.get('type') || '',
+    product: q.get('product') || '',
+    supplier: q.get('supplier') || '',
+  }));
+}));
+route('POST', '/api/docs', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'doc_edit');
+  if (!user) return;
+  const form = await receiveMultipart(req);
+  send(res, 200, await data.saveDoc(user, form.fields, form.file));
+}));
+route('GET', '/api/docs/:id/download', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'doc_view');
+  if (!user) return;
+  const file = await data.getDocFile(user, id);
+  sendDownload(res, file.fileName, file.buf);
+}));
+route('POST', '/api/docs/:id/void', h(async (req, res, id) => {
+  const user = await requirePerm(req, res, 'doc_edit');
+  if (!user) return;
+  const body = await readBody(req);
+  send(res, 200, await data.voidDoc(user, id, body['原因'] || body.reason || ''));
+}));
+
 // ---------- 客户档案与跟进记录 ----------
 route('GET', '/api/crm/summary', h(async (req, res) => {
   const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);

@@ -243,6 +243,20 @@ async function getRecord(tableId, recordId) {
   return { record_id: rec.record_id || recordId, fields };
 }
 
+// 原始读取单条记录（附件字段专用）：附件值是对象数组，normalizeCell 会退化成空串，
+// 需要 file_token 时走这里。返回的字段仅供服务端内部使用，禁止原样下发给前端。
+async function getRawFields(tableId, recordId) {
+  let data;
+  try {
+    data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/records/${recordId}`);
+  } catch (e) {
+    if (/1254043|RecordIdNotFound|NOT_FOUND|404/.test(String(e.message))) return null;
+    throw e;
+  }
+  const rec = data.record || {};
+  return { record_id: rec.record_id || recordId, fields: rec.fields || {} };
+}
+
 async function createRecord(tableId, fields) {
   assertWritable();
   const body = { fields };
@@ -358,7 +372,7 @@ async function downloadMedia(fileToken) {
 }
 
 module.exports = {
-  listRecords, getRecord, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
+  listRecords, getRecord, getRawFields, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
   batchCreate, batchDelete, toCell, clearCache, uploadMedia, downloadMedia,
   RUNTIME, assertWritable,
 };
