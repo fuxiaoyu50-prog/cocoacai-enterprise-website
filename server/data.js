@@ -2432,22 +2432,31 @@ function makeOutBatchResolver(entries, withWarehouse) {
     return e;
   };
 }
-// 出库记录归属到对应入库批次的产品名称（用于按产品汇总统计，容忍出库时名称写法不一致）
-function makeProductNameResolver(inRows, withWarehouse) {
+// 出库记录归属到对应入库批次的某个字段（产品名称 / 供应商），容忍出库时写法不一致
+function makeInboundFieldResolver(inRows, withWarehouse, field) {
   const entries = (inRows || [])
     .filter((r) => ((r.fields || {})['产品名称']))
     .map((r) => ({ fields: r.fields, batchKey: batchExactKey(r.fields, withWarehouse) }));
   const resolveOut = makeOutBatchResolver(entries, withWarehouse);
-  const nameOf = new Map();
+  const valueOf = new Map();
   for (const e of entries) {
+    const v = String(e.fields[field] == null ? '' : e.fields[field]).trim();
     const specK = `${e.batchKey}||${specKgKey(e.fields)}`;
-    if (!nameOf.has(specK)) nameOf.set(specK, String(e.fields['产品名称']));
-    if (!nameOf.has(e.batchKey)) nameOf.set(e.batchKey, String(e.fields['产品名称']));
+    if (!valueOf.has(specK)) valueOf.set(specK, v);
+    if (!valueOf.has(e.batchKey)) valueOf.set(e.batchKey, v);
   }
   return (f) => {
     const bk = resolveOut(f);
-    return nameOf.get(`${bk}||${specKgKey(f)}`) || nameOf.get(bk) || String(f['产品名称'] || '');
+    const hit = valueOf.get(`${bk}||${specKgKey(f)}`) || valueOf.get(bk);
+    return hit !== undefined && hit !== '' ? hit : String(f[field] == null ? '' : f[field]).trim();
   };
+}
+function makeProductNameResolver(inRows, withWarehouse) {
+  const resolve = makeInboundFieldResolver(inRows, withWarehouse, '产品名称');
+  return (f) => resolve(f) || String(f['产品名称'] || '');
+}
+function makeSupplierResolver(inRows, withWarehouse) {
+  return makeInboundFieldResolver(inRows, withWarehouse, '供应商');
 }
 // ---------- 产品包装层级（自动识别，出库选包装/库存展示/统计换算共用） ----------
 // 同一产品出现过的规格中，大包装 kg ÷ 最小包装 kg 为整数（2~100 倍）即视为可拆零：
@@ -2677,41 +2686,47 @@ async function getStatsByLocationRaw() {
     lark.listRecords(TABLES.supp_in),
     lark.listRecords(TABLES.supp_out),
   ]);
+  return aggregateStockByLocation({ bonded, picks, sIn, sOut, pIn, pOut });
+}
+// 汇总计算（纯函数，便于单测）：入参为各表记录数组
+function aggregateStockByLocation({ bonded = [], picks = [], sIn = [], sOut = [], pIn = [], pOut = [] } = {}) {
   const map = new Map();
-  // 汇总只按「仓储位置 + 产品名称」归并，不再展开供应商/批次等细项（细项在各仓库库存明细中看）
-  const ensure = (loc, name) => {
-    const k = `${loc}||${name}`;
-    if (!map.has(k)) map.set(k, { 仓储位置: loc, 产品名称: name, 入库kg: 0, 出库kg: 0, 现存kg: 0 });
+  // 汇总按「仓储位置 + 产品名称 + 供应商」归并：不同供应商生产的同类型产品分别展示，不直接合并
+  const ensure = (loc, name, supplier) => {
+    const sup = String(supplier == null ? '' : supplier).trim();
+    const k = `${loc}||${name}||${sup}`;
+    if (!map.has(k)) map.set(k, { 仓储位置: loc, 产品名称: name, 供应商: sup, 入库kg: 0, 出库kg: 0, 现存kg: 0 });
     return map.get(k);
   };
-  const add = (loc, rows, field, sign, nameFn) => {
+  const add = (loc, rows, field, sign, nameFn, supplierFn) => {
     for (const r of rows) {
       const f = r.fields;
       const name = nameFn ? nameFn(f) : f['产品名称'];
       if (!name) continue;
       const kg = calcSubtotal(f['产品规格'], Number(f[field]) || 0);
-      const it = ensure(loc, name);
+      const it = ensure(loc, name, supplierFn ? supplierFn(f) : f['供应商']);
       if (sign > 0) it.入库kg += kg; else it.出库kg += kg;
     }
   };
   add('保税仓库', bonded, '到货数量', 1);
-  add('保税仓库', picks, '发货数量', -1, makeProductNameResolver(bonded, false));
+  add('保税仓库', picks, '发货数量', -1, makeProductNameResolver(bonded, false), makeSupplierResolver(bonded, false));
   add('上海仓库', sIn, '到货数量', 1);
-  add('上海仓库', sOut, '发货数量', -1, makeProductNameResolver(sIn, false));
+  add('上海仓库', sOut, '发货数量', -1, makeProductNameResolver(sIn, false), makeSupplierResolver(sIn, false));
   for (const r of pIn) {
     const f = r.fields;
     if (!f['产品名称']) continue;
     const loc = String(f['仓库'] || '补充仓');
-    const it = ensure(loc, f['产品名称']);
+    const it = ensure(loc, f['产品名称'], f['供应商']);
     it.入库kg += calcSubtotal(f['产品规格'], Number(f['到货数量']) || 0);
   }
-  // 补充仓出库按批次归回对应入库的产品名称（出库名称写法不同也能正确抵减同一条库存）
+  // 补充仓出库按批次归回对应入库的产品名称与供应商（出库写法不同也能正确抵减同一条库存）
   const pOutName = makeProductNameResolver(pIn, true);
+  const pOutSupplier = makeSupplierResolver(pIn, true);
   for (const r of pOut) {
     const f = r.fields;
     if (!f['产品名称']) continue;
     const loc = String(f['仓库'] || '补充仓');
-    const it = ensure(loc, pOutName(f));
+    const it = ensure(loc, pOutName(f), pOutSupplier(f));
     it.出库kg += calcSubtotal(f['产品规格'], Number(f['发货数量']) || 0);
   }
   // 现存为 0 或负数视为「没有」，不进入任何统计
@@ -4965,6 +4980,7 @@ module.exports = {
   getShanghaiStock,
   getSuppStock,
   getStatsByLocation,
+  aggregateStockByLocation,
   getPackaging,
   getFlowCheck,
   listDict,

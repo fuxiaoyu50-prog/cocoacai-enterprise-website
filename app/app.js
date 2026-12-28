@@ -3607,7 +3607,7 @@ async function renderStats(c) {
   const yearVal = scope === 'year' ? month : curYearKey();
   const curYear = curYearKey();
   c.innerHTML = `<h2>汇总统计</h2>
-    <p class="muted" style="margin:0 0 12px">按仓储位置统计小计(kg)：现存 = 入库 − 出库。保税仓库存计为「保税仓库」、上海仓库存计为「上海仓库」，补充仓按仓库名称分行。</p>
+    <p class="muted" style="margin:0 0 12px">按仓储位置统计小计(kg)：现存 = 入库 − 出库。保税仓库存计为「保税仓库」、上海仓库存计为「上海仓库」，补充仓按仓库名称分行；同一产品若来自不同供应商，按供应商分别成行，不合并。</p>
     <div class="card"><h3 style="margin-top:0">库存汇总</h3><div id="stats-body" class="muted">加载中…</div></div>
     <div class="card"><h3 style="margin-top:0">已发样品统计</h3>
       <p class="muted" style="margin:0 0 8px">全部已发出的样品（发样记录 + 出库「用途=样品」），按样品名称汇总：累计发出数量、发给了谁、样品运费合计。</p>
@@ -3682,9 +3682,10 @@ async function renderStats(c) {
     box.innerHTML = '<div class="empty">暂无库存数据</div>';
   } else {
     const ordered = locRows.slice().sort((a, b) => String(a['仓储位置'] || '').localeCompare(String(b['仓储位置'] || ''), 'zh')
-      || String(a['产品名称'] || '').localeCompare(String(b['产品名称'] || ''), 'zh'));
-    // 汇总只看「哪个仓库、什么产品、还有多少」，细项请到各仓库库存明细查看；同仓库多产品合并仓储位置单元格便于分组阅读
-    let html = '<table class="stats-loc"><thead><tr><th>仓储位置</th><th>产品名称</th><th class="num">现存数量</th></tr></thead><tbody>';
+      || String(a['产品名称'] || '').localeCompare(String(b['产品名称'] || ''), 'zh')
+      || String(a['供应商'] || '').localeCompare(String(b['供应商'] || ''), 'zh'));
+    // 汇总按「仓库 + 产品 + 供应商」分行：不同供应商的同类型产品分别展示，不合并；细项请到各仓库库存明细查看
+    let html = '<table class="stats-loc"><thead><tr><th>仓储位置</th><th>产品名称</th><th>供应商</th><th class="num">现存数量</th></tr></thead><tbody>';
     let i = 0;
     while (i < ordered.length) {
       const loc = String(ordered[i]['仓储位置'] || '');
@@ -3694,7 +3695,7 @@ async function renderStats(c) {
         const r = ordered[k];
         html += '<tr>';
         if (k === i) html += `<td class="merged" rowspan="${j - i}">${esc(loc)}</td>`;
-        html += `<td>${esc(r['产品名称'] || '')}</td><td class="num"><strong>${qtyWithUnit(r['现存kg'] || 0, 'kg')}</strong></td></tr>`;
+        html += `<td>${esc(r['产品名称'] || '')}</td><td>${esc(r['供应商'] || '未标注')}</td><td class="num"><strong>${qtyWithUnit(r['现存kg'] || 0, 'kg')}</strong></td></tr>`;
       }
       i = j;
     }
