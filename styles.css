@@ -1040,6 +1040,13 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 8px); }
   transition: background .2s ease, color .2s ease;
 }
 .contact-lookup button:hover { background: #d8b46a; color: #0a1f17; }
+/* 首屏内的查询表单：位置更靠上、与 CTA 按钮留一点间距 */
+.hero-lookup { margin-top: 22px; max-width: 480px; }
+@media (max-width: 560px) {
+  .hero-lookup { flex-direction: column; align-items: stretch; max-width: none; }
+  .hero-lookup input,
+  .hero-lookup button { width: 100%; }
+}
 .contact-aside {
   padding: 26px 28px;
   background: rgba(255,255,255,.04);
