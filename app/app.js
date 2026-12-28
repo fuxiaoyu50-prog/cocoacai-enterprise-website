@@ -2384,8 +2384,9 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
         <div data-place-chips-wrap></div>
       </div>
       <div class="sales-col-span chip-field">
-        <span class="field-label">样品产品</span>
+        <span class="field-label">样品产品<button type="button" class="mini sample-extra-toggle" data-sample-extra-toggle>临时样（库存外）</button></span>
         <input name="产品名称" class="chip-value" value="${esc(sProd)}" readonly placeholder="先选择发出地点，再从下方库存产品中勾选" />
+        <div class="sample-extra-hint muted hidden">临时样不受库存限制：可直接填写产品名称与单位，提交后照常记入发样历史。</div>
         <div data-prod-chips-wrap></div>
       </div>
       <label>数量<input name="数量" type="number" min="0" step="0.01" value="${esc(sQty)}" placeholder="如 2" /></label>
@@ -2526,7 +2527,7 @@ function bindChipSliders(root) {
       }
       prodBox.innerHTML = `<div class="chip-slider-label muted">${esc(place)} 现有库存产品（点击勾选）：</div>${chipSliderHtml(list, 'data-prod-chip', '')}`;
       // 仅在用户切换地点时清理已选产品（避免换仓后仍挂着别处货物）；打开已有记录时保留原值
-      if (clearStale && prodInput && String(prodInput.value || '').trim() && !list.includes(String(prodInput.value).trim())) {
+      if (clearStale && panel.dataset.sampleExtra !== '1' && prodInput && String(prodInput.value || '').trim() && !list.includes(String(prodInput.value).trim())) {
         prodInput.value = '';
         if (unitInput) unitInput.value = '';
       }
@@ -2549,6 +2550,20 @@ function bindChipSliders(root) {
         };
       });
       mark(placeBox, placeInput, 'data-place-chip');
+    }
+    // 临时样：库存里没有的样品，点一下即可手工填写产品与单位（默认仍按库存勾选）
+    const extraHint = panel.querySelector('.sample-extra-hint');
+    const extraBtn = panel.querySelector('[data-sample-extra-toggle]');
+    if (extraBtn) {
+      extraBtn.onclick = () => {
+        const on = panel.dataset.sampleExtra !== '1';
+        panel.dataset.sampleExtra = on ? '1' : '0';
+        extraBtn.classList.toggle('chip-active', on);
+        extraBtn.textContent = on ? '临时样：可手工填写' : '临时样（库存外）';
+        if (prodInput) prodInput.readOnly = !on;
+        if (unitInput) unitInput.readOnly = !on;
+        if (extraHint) extraHint.classList.toggle('hidden', !on);
+      };
     }
     fillProds();
     fillUnits();
