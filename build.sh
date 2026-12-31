@@ -20,9 +20,11 @@ mkdir -p dist/public/shop
 cp -r shop/. dist/public/shop/ 2>/dev/null || true
 
 # 飞书备份 / 恢复演练脚本（P0-5）：随版本发布，systemd timer 调用 current 下的脚本
-mkdir -p dist/ops/backup
+mkdir -p dist/ops/backup dist/ops/deploy
 cp ops/backup/*.js dist/ops/backup/
-cp ops/backup/*.service ops/backup/*.timer dist/ops/backup/ 2>/dev/null || true
+cp ops/backup/*.service ops/backup/*.timer ops/backup/*.example dist/ops/backup/ 2>/dev/null || true
+# 发布前字段预检（P0-3）：03-deploy 在切换软链后调用
+cp ops/deploy/preflight-fields.js dist/ops/deploy/
 
 for required in dist/server.js dist/run.sh dist/public/index.html; do
   if [ ! -f "$required" ]; then

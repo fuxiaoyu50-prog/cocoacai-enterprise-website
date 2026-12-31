@@ -51,6 +51,15 @@ fi
 log "切换软链并重启"
 ln -sfn "$REL" "${APP_ROOT}/current"
 systemctl daemon-reload
+
+# 扩展字段预检：在发布窗口内补建「请求ID / 通知状态 / 服务销售经理」，
+# 避免上线后由首位客户下单触发生产表结构变更；失败不阻断发布，但必须人工确认
+if [ -f "${REL}/ops/deploy/preflight-fields.js" ] && [ -f /etc/cocoacai/api.env ]; then
+  log "扩展字段预检"
+  ( set -a; . /etc/cocoacai/api.env; set +a; cd "$REL" && node ops/deploy/preflight-fields.js ) \
+    || log "扩展字段预检未通过，请到后台确认字段是否已存在"
+fi
+
 systemctl enable cocoacai-api >/dev/null 2>&1 || true
 systemctl restart cocoacai-api
 systemctl reload nginx

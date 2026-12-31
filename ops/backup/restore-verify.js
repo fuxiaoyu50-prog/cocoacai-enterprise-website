@@ -57,6 +57,9 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(from, 'manifest.json'), 'utf8'));
 
   const report = { snapshot: from, restored_at: new Date().toISOString(), tables: [], errors: [] };
+  // 恢复会重建记录、record_id 必然变化：记录 old→new 映射，供关联字段重挂与后续核对
+  const idMap = new Map();
+  const restored = [];
   for (const t of manifest.tables || []) {
     const targetId = String(process.env[`RESTORE_TABLE_${t.key.toUpperCase()}`] || '').trim();
     if (!targetId) continue;
@@ -71,8 +74,14 @@ async function main() {
       stripped.forEach((f) => strippedFields.add(f));
       return kept;
     });
-    await lark.batchCreate(targetId, payload);
+    const created = await lark.batchCreate(targetId, payload);
     const back = await lark.listRecordsRaw(targetId);
+    // 新 record_id 直接取批量创建的返回（顺序与入参一致），避免目标表已有数据时对不上号
+    const newIds = (created || []).map((r) => r && r.record_id);
+    const map = rows.map((r, i) => ({ old: r.record_id, new: newIds[i] || '' }));
+    map.forEach((m) => { if (m.new) idMap.set(m.old, m.new); });
+    fs.writeFileSync(path.join(from, `id-map-${t.key}.json`), JSON.stringify(map, null, 2));
+    restored.push({ key: t.key, targetId, rows });
     const field = pickKeyField(rows);
     const before = signature(rows, field);
     const after = signature(back, field);
@@ -91,10 +100,31 @@ async function main() {
     }
   }
 
+  // 第二轮：把 record_id 关联字段按 old→new 映射重挂，否则恢复出来的记录之间关联会断
+  const RELATION_FIELDS = ['来源记录ID', '关联记录ID'];
+  let relinked = 0;
+  for (const t of restored) {
+    for (const r of t.rows) {
+      const newId = idMap.get(r.record_id);
+      if (!newId) continue;
+      const patch = {};
+      for (const f of RELATION_FIELDS) {
+        const v = String((r.fields || {})[f] || '');
+        if (v && idMap.has(v)) patch[f] = idMap.get(v);
+      }
+      if (!Object.keys(patch).length) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await lark.updateRecord(t.targetId, newId, patch);
+      relinked += 1;
+    }
+  }
+  report.relinked_records = relinked;
+  report.id_maps = restored.map((t) => `id-map-${t.key}.json`);
+
   report.ok = report.errors.length === 0 && report.tables.length > 0;
   const out = path.join(from, 'restore-report.json');
   fs.writeFileSync(out, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ report: out, ok: report.ok, tables: report.tables, errors: report.errors }, null, 2));
+  console.log(JSON.stringify({ report: out, ok: report.ok, relinked: relinked, tables: report.tables, errors: report.errors }, null, 2));
   if (!report.ok) {
     await sendAlert('飞书备份恢复演练未通过', JSON.stringify(report.errors).slice(0, 800));
     process.exitCode = 1;

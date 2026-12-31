@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 const lark = require('./lark');
 const security = require('./security');
 const { hashPassword, verifyPassword } = require('./auth');
@@ -131,6 +131,24 @@ function getPerms(user) {
   return (DEFAULT_PERMS_BY_ROLE[user.fields['角色']] || DEFAULT_PERMS_BY_ROLE.bonded).slice();
 }
 
+// 审计详情脱敏：审计表是长期留存的数据，不能变成第二份客户 PII 副本
+// 手机号 / 地址 / 收货信息 / 证件类字段只留头尾，其余字段原样保留便于追查
+const AUDIT_SENSITIVE_FIELDS = ['联系电话', '手机号', '收货地址', '地址', '收货信息', '身份证', '密码哈希', '营业执照'];
+function maskAuditValue(v) {
+  const s = String(v == null ? '' : v);
+  if (!s) return '';
+  if (s.length <= 4) return '***';
+  return `${s.slice(0, 2)}***${s.slice(-2)}`;
+}
+function auditDetail(fields) {
+  if (!fields || typeof fields !== 'object') return String(fields == null ? '' : fields);
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = AUDIT_SENSITIVE_FIELDS.includes(k) ? maskAuditValue(v) : v;
+  }
+  return JSON.stringify(out);
+}
+
 function stripHash(rows, key) {
   return rows.map((r) => {
     const fields = { ...r.fields };
@@ -178,7 +196,7 @@ async function createRow(key, fields, actor) {
   if (OUTBOUND_KEYS.includes(key)) await assertOutboundStock(key, [fields]);
   const res = await lark.createRecord(TABLES[key], fields);
   await autoAddSourceDict(fields, actor);
-  await audit(actor, 'create', key, JSON.stringify(fields));
+  await audit(actor, 'create', key, auditDetail(fields));
   await autoLinkInbound(key, fields, res.record_id);
   await autoLinkUpstream(key, fields);
   await createSalesFromOutbound(key, fields, res.record_id);
@@ -368,7 +386,7 @@ async function updateSales(recordId, body, actor) {
   if (fields['付款方式'] === '付款发货') fields['付款日期'] = '';
   if (fields['客户名称'] && fields['付款方式']) fields['状态'] = '已登记';
   await lark.updateRecord(TABLES.sales, recordId, fields);
-  await audit(actor, 'update', `sales:${recordId}`, JSON.stringify(fields));
+  await audit(actor, 'update', `sales:${recordId}`, auditDetail(fields));
   return { ok: true, fields };
 }
 // 上传采购销售协议（附件字段 + 文件名冗余存储便于列表展示）
@@ -595,7 +613,7 @@ async function updateProduction(recordId, body, actor) {
   if (String(rec.fields['状态'] || '') !== '已完成') fields['状态'] = '暂时保存';
   fields['操作人'] = String(actor || '');
   await lark.updateRecord(tableId, recordId, fields);
-  await audit(actor, 'production_save', `production:${recordId}`, JSON.stringify(fields));
+  await audit(actor, 'production_save', `production:${recordId}`, auditDetail(fields));
   return { ok: true };
 }
 // 生产数据修改（生产记录明细）：覆盖本记录字段，并把已完成的产出出库/产出入库同步成新数据
@@ -653,7 +671,7 @@ async function updateProductionFull(recordId, body, actor) {
       }
     }
   }
-  await audit(actor, 'production_edit', `production:${recordId}`, JSON.stringify(fields));
+  await audit(actor, 'production_edit', `production:${recordId}`, auditDetail(fields));
   return { ok: true, synced };
 }
 // 完成生产：产出物自动入库到来源仓库（补充仓储入库申请及记录），并标记事项完结
@@ -1131,7 +1149,7 @@ async function updateRow(key, recordId, fields, actor) {
   }
   await autoAddSourceDict(fields, actor);
   const res = await lark.updateRecord(TABLES[key], recordId, fields);
-  await audit(actor, 'update', `${key}:${recordId}`, JSON.stringify(fields));
+  await audit(actor, 'update', `${key}:${recordId}`, auditDetail(fields));
   // 上游改了日期/数量/货柜等：同一条下游入库记录跟着改，不再新增记录
   if (OUTBOUND_KEYS.includes(key)) {
     try {
@@ -2203,7 +2221,7 @@ async function updateShipFields(actor, recordId, body) {
   }
   if (!Object.keys(f).length) throw new Error('没有需要更新的内容');
   await lark.updateRecord(TABLES.shipping, recordId, f);
-  await audit(actor.username, 'ship_edit', rec.fields['申请单号'] || recordId, JSON.stringify(f));
+  await audit(actor.username, 'ship_edit', rec.fields['申请单号'] || recordId, auditDetail(f));
   return { ok: true, fields: f };
 }
 
@@ -3210,6 +3228,16 @@ function ensureOrderExtraFields() {
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const orderRequestCache = new Map();
 const orderRequestPending = new Map();
+// 幂等缓存必须有上限：长期运行时只增不减会缓慢涨内存（表内「请求ID」仍是最终兜底）
+const REQUEST_CACHE_MAX = 2000;
+function rememberRequest(cache, key, value) {
+  cache.set(key, value);
+  while (cache.size > REQUEST_CACHE_MAX) {
+    const oldest = cache.keys().next();
+    if (oldest.done) break;
+    cache.delete(oldest.value);
+  }
+}
 function normalizeRequestId(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return '';
@@ -3224,7 +3252,7 @@ async function findOrderByRequestId(requestId) {
   const rec = rows.find((r) => String((r.fields || {})['请求ID'] || '').trim() === requestId);
   if (!rec) return null;
   const hit = { 订单号: String(rec.fields['订单号'] || ''), record_id: rec.record_id };
-  orderRequestCache.set(requestId, hit);
+  rememberRequest(orderRequestCache, requestId, hit);
   return hit;
 }
 
@@ -3291,7 +3319,7 @@ async function createCustomerOrder(payload, identity) {
       if (requestId) fields['请求ID'] = requestId;
     } catch (e) { console.error('ensure order extra fields failed:', e.message); }
     const rec = await lark.createRecord(TABLES.orders, fields);
-    if (requestId) orderRequestCache.set(requestId, { 订单号: orderNo, record_id: rec.record_id });
+    if (requestId) rememberRequest(orderRequestCache, requestId, { 订单号: orderNo, record_id: rec.record_id });
     const summary = type === '采购' ? `${product} ${qty}${unit}` : (sampleNote || product || '样品需求');
     // 订单已落库：通知失败只能记录（通知状态=待补发），绝不能把成功创建说成提交失败
     let notified = true;
@@ -4331,7 +4359,7 @@ async function findShopOrderByRequestId(requestId) {
   const rec = rows.find((r) => String((r.fields || {})['请求ID'] || '').trim() === requestId);
   if (!rec) return null;
   const hit = { 订单号: String(rec.fields['订单号'] || ''), record_id: rec.record_id, 金额: Number(rec.fields['商品总额']) || 0 };
-  shopRequestCache.set(requestId, hit);
+  rememberRequest(shopRequestCache, requestId, hit);
   return hit;
 }
 async function createShopOrder(customer, payload) {
@@ -4397,7 +4425,7 @@ async function createShopOrder(customer, payload) {
     };
     if (requestId) fields['请求ID'] = requestId;
     const rec = await lark.createRecord(TABLES.shop_orders, fields);
-    if (requestId) shopRequestCache.set(requestId, { 订单号: orderNo, record_id: rec.record_id, 金额: total });
+    if (requestId) rememberRequest(shopRequestCache, requestId, { 订单号: orderNo, record_id: rec.record_id, 金额: total });
     // 明细必须写入（缺行就是错账）；通知与日志失败不能反过来说「下单失败」
     await lark.batchCreate(TABLES.shop_items, lines.map((l) => ({ ...l, 订单号: orderNo })));
     let notified = true;
@@ -5343,7 +5371,7 @@ async function saveCrmCustomer(actor, recordId, input) {
     const hit = rows.find((r) => r.record_id === recordId);
     if (!hit) throw new Error('客户不存在');
     await lark.updateRecord(TABLES.crm_customers, recordId, { ...fields, 最后编辑人: who, 最后编辑时间: nowISO(), 更新时间: nowISO() });
-    await audit(actor && actor.username, 'crm_customer_update', fields['客户名称'], JSON.stringify(fields));
+    await audit(actor && actor.username, 'crm_customer_update', fields['客户名称'], auditDetail(fields));
     return { ok: true, id: recordId, editor: who };
   }
   const created = await lark.createRecord(TABLES.crm_customers, {
@@ -5355,7 +5383,7 @@ async function saveCrmCustomer(actor, recordId, input) {
     创建时间: nowISO(),
     更新时间: nowISO(),
   });
-  await audit(actor && actor.username, 'crm_customer_create', fields['客户名称'], JSON.stringify(fields));
+  await audit(actor && actor.username, 'crm_customer_create', fields['客户名称'], auditDetail(fields));
   return { ok: true, id: created && created.record_id, creator: who };
 }
 async function deleteCrmCustomer(actor, recordId) {
@@ -5488,7 +5516,7 @@ async function saveCrmProject(actor, recordId, input) {
     const patch = { ...fields, 更新时间: nowISO() };
     if (stageChanged) patch['阶段变更时间'] = nowISO();
     await lark.updateRecord(TABLES.crm_projects, recordId, patch);
-    await audit(actor.username, 'crm_project_update', fields['项目名称'], stageChanged ? `阶段 ${hit.fields['阶段'] || ''} → ${fields['阶段']}` : JSON.stringify(fields));
+    await audit(actor.username, 'crm_project_update', fields['项目名称'], stageChanged ? `阶段 ${hit.fields['阶段'] || ''} → ${fields['阶段']}` : auditDetail(fields));
     return { ok: true, id: recordId, stage: fields['阶段'] };
   }
   const created = await lark.createRecord(TABLES.crm_projects, { ...fields, 阶段变更时间: nowISO(), 创建时间: nowISO(), 更新时间: nowISO() });
@@ -5928,6 +5956,8 @@ module.exports = {
   queryCustomerOrdersByPhone,
   queryCustomerOrders,
   maskCustomerName,
+  auditDetail,
+  rememberRequest,
   recordAbnormalQuery,
   listAbnormalQueries,
   // 官网产品中心

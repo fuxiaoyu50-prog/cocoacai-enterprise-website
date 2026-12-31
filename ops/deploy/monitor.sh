@@ -40,14 +40,26 @@ if command -v psql >/dev/null; then
   if psql -h 127.0.0.1 -tAc 'select 1' >/dev/null 2>&1; then say "PostgreSQL: 可连接"; else warn "PostgreSQL 无法连接"; fi
 fi
 
-# 备份新鲜度
-latest=$(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | head -1 || true)
+# 飞书业务表备份新鲜度（P0-5）：快照目录形如 feishu-YYYYMMDD-HHMMSS，以 manifest.json 为落点
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/cocoacai/feishu}"
+latest=$(ls -1dt "${BACKUP_DIR}"/feishu-* 2>/dev/null | head -1 || true)
 if [ -z "$latest" ]; then
-  warn "未找到任何备份文件（${BACKUP_DIR}）"
+  warn "未找到飞书备份快照（${BACKUP_DIR}）"
 else
-  age_h=$(( ( $(date +%s) - $(stat -c %Y "$latest") ) / 3600 ))
-  if [ "$age_h" -ge "$BACKUP_MAX_AGE_H" ]; then warn "最近备份已 ${age_h} 小时（阈值 ${BACKUP_MAX_AGE_H}h）"; fi
-  say "最近备份: $(basename "$latest")（${age_h}h 前）"
+  mark="$latest/manifest.json"
+  [ -f "$mark" ] || mark="$latest"
+  age_h=$(( ( $(date +%s) - $(stat -c %Y "$mark") ) / 3600 ))
+  if [ "$age_h" -ge "$BACKUP_MAX_AGE_H" ]; then warn "最近飞书备份已 ${age_h} 小时（阈值 ${BACKUP_MAX_AGE_H}h）"; fi
+  say "最近飞书备份: $(basename "$latest")（${age_h}h 前）"
+  if [ -f "$latest/manifest.json" ] && command -v node >/dev/null; then
+    if ! node -e '
+      const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const bad = (m.errors || []).length + (m.required_missing || []).length;
+      process.exit(bad ? 1 : 0);
+    ' "$latest/manifest.json" >/dev/null 2>&1; then
+      warn "最近快照 manifest 标记了失败或必需表缺失（$(basename "$latest")）"
+    fi
+  fi
 fi
 
 exit "$ALERT"
