@@ -1,6 +1,8 @@
 'use strict';
 // 写入前字段裁剪：表中不存在的列不能让整批出库失败（飞书 1254005 Failed to parse the request）
 process.env.TABLE_SHANGHAI_OUT = 'tblTestOut';
+process.env.LARK_APP_ID = 'test-app';
+process.env.LARK_APP_SECRET = 'test-secret';
 
 const test = require('node:test');
 const assert = require('node:assert');

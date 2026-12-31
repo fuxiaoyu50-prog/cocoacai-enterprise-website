@@ -156,6 +156,8 @@ const FIELD_SET_TTL = 60 * 1000;
 async function existingFields(key) {
   const tableId = TABLES[key];
   if (!tableId) return null;
+  // 未配置飞书应用凭据（本地/单测）时不做裁剪，也不去请求接口
+  if (!process.env.LARK_APP_ID || !process.env.LARK_APP_SECRET) return null;
   const hit = fieldSetCache.get(key);
   if (hit && Date.now() - hit.at < FIELD_SET_TTL) return hit.set;
   const set = new Set(await lark.listFields(tableId));
@@ -168,6 +170,7 @@ async function writableRows(key, rows) {
   try {
     names = await existingFields(key);
   } catch (e) {
+    fieldSetCache.set(key, { at: Date.now(), set: null });
     console.error(`[write] 读取 ${key} 字段失败，跳过裁剪：`, e.message);
     return rows;
   }
@@ -183,6 +186,20 @@ async function writableRows(key, rows) {
   });
   if (dropped.size) console.warn(`[write] ${key} 跳过表中不存在的字段：${Array.from(dropped).join('、')}`);
   return out;
+}
+
+// 所有写单条记录统一走这里：表里没有的字段先裁掉，避免联动写入（如出库自动生成提货记录）因缺列整条失败
+async function createRecordSafe(tableId, fields) {
+  const key = Object.keys(TABLES).find((k) => TABLES[k] && TABLES[k] === tableId);
+  if (!key) return lark.createRecord(tableId, fields);
+  const rows = await writableRows(key, [fields]);
+  return lark.createRecord(tableId, rows[0]);
+}
+async function updateRecordSafe(tableId, recordId, fields) {
+  const key = Object.keys(TABLES).find((k) => TABLES[k] && TABLES[k] === tableId);
+  if (!key) return lark.updateRecord(tableId, recordId, fields);
+  const rows = await writableRows(key, [fields]);
+  return lark.updateRecord(tableId, recordId, rows[0]);
 }
 
 function stripHash(rows, key) {
@@ -211,7 +228,7 @@ async function aggCached(key, ttl, fn) {
 async function audit(actor, action, target, detail) {
   aggCache.clear();
   try {
-    await lark.createRecord(TABLES.audit, {
+    await createRecordSafe(TABLES.audit, {
       日志: `${action} @ ${target}`,
       操作人: actor || 'system',
       动作: action,
@@ -380,16 +397,16 @@ async function createSalesFromOutbound(key, f, sourceId) {
     };
     if (hasSrc && srcId) orderFields['来源记录ID'] = srcId;
     try {
-      await lark.createRecord(TABLES.orders, orderFields);
+      await createRecordSafe(TABLES.orders, orderFields);
     } catch (e) {
       if (orderFields['来源记录ID'] === undefined) throw e;
       // 新字段写入失败时退回不带来源ID创建，避免出库已写入却整体报错（取消时仍有字段兜底匹配）
       console.error('create order with 来源记录ID failed, retry without:', e.message);
       delete orderFields['来源记录ID'];
-      await lark.createRecord(TABLES.orders, orderFields);
+      await createRecordSafe(TABLES.orders, orderFields);
     }
   }
-  return lark.createRecord(TABLES.sales, {
+  return createRecordSafe(TABLES.sales, {
     客户名称: '',
     采购产品名称: String(f['产品名称'] || ''),
     采购数量: qty,
@@ -429,7 +446,7 @@ async function updateSales(recordId, body, actor) {
   // 付款发货无需付款日期；周期结算允许暂不填付款日期（客户加急需先发货），后续补齐
   if (fields['付款方式'] === '付款发货') fields['付款日期'] = '';
   if (fields['客户名称'] && fields['付款方式']) fields['状态'] = '已登记';
-  await lark.updateRecord(TABLES.sales, recordId, fields);
+  await updateRecordSafe(TABLES.sales, recordId, fields);
   await audit(actor, 'update', `sales:${recordId}`, auditDetail(fields));
   return { ok: true, fields };
 }
@@ -437,7 +454,7 @@ async function updateSales(recordId, body, actor) {
 async function uploadSalesAgreement(recordId, fileName, buf, contentType) {
   if (!TABLES.sales) throw new Error('销售表未配置');
   const fileToken = await lark.uploadMedia(fileName, buf, contentType);
-  await lark.updateRecord(TABLES.sales, recordId, { 采购协议: [{ file_token: fileToken }], 协议文件名: fileName });
+  await updateRecordSafe(TABLES.sales, recordId, { 采购协议: [{ file_token: fileToken }], 协议文件名: fileName });
   return { fileName };
 }
 
@@ -524,7 +541,7 @@ async function mergeProductionItems(recordIds, orderNo, actor) {
   if (target) {
     const merged = parseProdDetail(target.fields['投料明细']).concat(detail);
     totalCount = merged.length;
-    await lark.updateRecord(tableId, target.record_id, {
+    await updateRecordSafe(tableId, target.record_id, {
       投料数量: round3(merged.reduce((s, d) => s + (Number(d.kg) || 0), 0)),
       投料单位: 'kg',
       投料明细: formatProdDetail(merged),
@@ -535,7 +552,7 @@ async function mergeProductionItems(recordIds, orderNo, actor) {
   } else {
     no = genProductionOrderNo(rows);
     const first = items[0].fields || {};
-    await lark.createRecord(tableId, {
+    await createRecordSafe(tableId, {
       生产单号: no,
       状态: '待处理',
       投料数量: round3(detail.reduce((s, d) => s + (Number(d.kg) || 0), 0)),
@@ -561,7 +578,7 @@ async function mergeProductionItems(recordIds, orderNo, actor) {
     });
   }
   for (const r of items) {
-    await lark.updateRecord(tableId, r.record_id, { 状态: '已归并', 备注: `已归并到生产单 ${no}` });
+    await updateRecordSafe(tableId, r.record_id, { 状态: '已归并', 备注: `已归并到生产单 ${no}` });
   }
   await audit(actor, 'production_merge', `production:${no}`, `${items.length} 个批次`);
   return { ok: true, 生产单号: no, 批次数: totalCount };
@@ -578,9 +595,9 @@ async function splitProductionOrder(recordId, actor) {
   if (String(order.fields['状态'] || '') === '已完成') throw new Error('已完成的生产单不能拆回');
   const children = rows.filter((r) => String(r.fields['备注'] || '').includes(`已归并到生产单 ${no}`));
   for (const c of children) {
-    await lark.updateRecord(tableId, c.record_id, { 状态: '待处理', 备注: '' });
+    await updateRecordSafe(tableId, c.record_id, { 状态: '待处理', 备注: '' });
   }
-  await lark.updateRecord(tableId, recordId, { 状态: '已取消', 备注: `已拆回（原生产单 ${no}）` });
+  await updateRecordSafe(tableId, recordId, { 状态: '已取消', 备注: `已拆回（原生产单 ${no}）` });
   await audit(actor, 'production_split', `production:${no}`, `${children.length} 个批次`);
   return { ok: true, 批次数: children.length };
 }
@@ -601,7 +618,7 @@ async function createProductionFromOutbound(key, f, sourceId) {
   const dest = String(f['收货方'] || f['收货人'] || '').trim();
   const whs = await warehouseNames();
   const warehouse = dest && whs.has(dest) ? dest : source;
-  const created = await lark.createRecord(tableId, {
+  const created = await createRecordSafe(tableId, {
     代工厂名称: '',
     加工工艺: '',
     投料数量: qty,
@@ -656,7 +673,7 @@ async function updateProduction(recordId, body, actor) {
   if (!rec) throw new Error('生产事项不存在');
   if (String(rec.fields['状态'] || '') !== '已完成') fields['状态'] = '暂时保存';
   fields['操作人'] = String(actor || '');
-  await lark.updateRecord(tableId, recordId, fields);
+  await updateRecordSafe(tableId, recordId, fields);
   await audit(actor, 'production_save', `production:${recordId}`, auditDetail(fields));
   return { ok: true };
 }
@@ -680,7 +697,7 @@ async function updateProductionFull(recordId, body, actor) {
   }
   if (body['产出数量'] !== undefined) fields['产出数量'] = Number(body['产出数量']) || 0;
   fields['操作人'] = String(actor || '');
-  await lark.updateRecord(tableId, recordId, fields);
+  await updateRecordSafe(tableId, recordId, fields);
   const merged = { ...old, ...fields };
   // 已完成的生产：下游「产出入库（supp_in）」原地改成新数据，不新增记录；历史遗留的产出出库行直接清理
   const synced = { inbound: 0, cleanedOut: 0 };
@@ -699,7 +716,7 @@ async function updateProductionFull(recordId, body, actor) {
       const ins = await lark.listRecords(TABLES.supp_in);
       for (const r of ins.filter((x) => String(x.fields['备注'] || '').includes(inTag))) {
         // eslint-disable-next-line no-await-in-loop
-        await lark.updateRecord(TABLES.supp_in, r.record_id, {
+        await updateRecordSafe(TABLES.supp_in, r.record_id, {
           仓库: warehouse,
           货物来源: factory,
           供应商: factory,
@@ -740,7 +757,7 @@ async function completeProduction(recordId, actor) {
   const date = todayStr();
   const factory = String(f['代工厂名称'] || '').trim() || '生产车间';
   // 生产产出直接入库到「入库仓库」（补充仓储 · 入库申请及记录），不再额外生成一条代工厂出库
-  const inRow = await lark.createRecord(TABLES.supp_in, {
+  const inRow = await createRecordSafe(TABLES.supp_in, {
     入库日期: date,
     仓库: warehouse,
     货柜号: '',
@@ -758,7 +775,7 @@ async function completeProduction(recordId, actor) {
   });
   // 历史遗留：旧逻辑会先生成一条「生产产出出库」，现行规则不再需要，顺手清掉
   const cleanedOut = await removeLegacyProduceOut(recordId);
-  await lark.updateRecord(tableId, recordId, {
+  await updateRecordSafe(tableId, recordId, {
     状态: '已完成',
     // 完成口径统一用「生产完成日期」（默认今天，可事后在「生产记录明细 → 编辑」里改成实际完成日期）
     生产完成日期: String(f['生产完成日期'] || date),
@@ -771,7 +788,7 @@ async function completeProduction(recordId, actor) {
     const children = rows.filter((r) => String(r.fields['备注'] || '').includes(`已归并到生产单 ${orderNo}`));
     for (const c of children) {
       // eslint-disable-next-line no-await-in-loop
-      await lark.updateRecord(tableId, c.record_id, { 状态: '已完成' });
+      await updateRecordSafe(tableId, c.record_id, { 状态: '已完成' });
     }
   }
   await audit(actor, 'production_complete', `production:${recordId}`, `${product} ${outQty}${qtyUnit}：${factory} → ${warehouse}`);
@@ -989,7 +1006,7 @@ async function linkInbound({ source, receiver, fields, qty, date, srcId }) {
     备注: srcId ? autoInRemark(srcId, f['备注']) : (f['备注'] || ''),
   };
   if (name === '上海仓') {
-    await lark.createRecord(TABLES.shanghai_in, {
+    await createRecordSafe(TABLES.shanghai_in, {
       ...base,
       到货数量: qty,
       入库日期: date || todayStr(),
@@ -997,7 +1014,7 @@ async function linkInbound({ source, receiver, fields, qty, date, srcId }) {
       来源货柜: f['货柜号'] || '',
     });
   } else if (name === '保税仓') {
-    await lark.createRecord(TABLES.bonded, {
+    await createRecordSafe(TABLES.bonded, {
       ...base,
       到货数量: qty,
       入库日期: date || todayStr(),
@@ -1005,7 +1022,7 @@ async function linkInbound({ source, receiver, fields, qty, date, srcId }) {
       创建人: 'system',
     });
   } else {
-    await lark.createRecord(TABLES.supp_in, {
+    await createRecordSafe(TABLES.supp_in, {
       ...base,
       仓库: name,
       到货数量: qty,
@@ -1162,7 +1179,7 @@ async function repairSubtotals(actor) {
         const stored = Number(f['小计(kg)']) || 0;
         if (Math.abs(correct - stored) < 0.0005) continue;
         // eslint-disable-next-line no-await-in-loop
-        await lark.updateRecord(tableId, r.record_id, { '小计(kg)': correct });
+        await updateRecordSafe(tableId, r.record_id, { '小计(kg)': correct });
         fixed += 1;
       }
     }
@@ -1218,7 +1235,7 @@ async function syncLinkedSales(key, srcId, after) {
   if (warehouse && String(hit.fields['仓库'] || '') !== warehouse) patch['仓库'] = warehouse;
   if (!Object.keys(patch).length) return null;
   try {
-    await lark.updateRecord(TABLES.sales, hit.record_id, patch);
+    await updateRecordSafe(TABLES.sales, hit.record_id, patch);
   } catch (e) {
     console.error('sync linked sales failed:', e.message);
     return null;
@@ -1253,7 +1270,7 @@ async function cancelLinkedChain(srcId, f, actor) {
   const hit = await findLinkedOrder(srcId, f);
   if (hit) {
     if (String(hit.fields['状态'] || '') !== ORDER_CANCELED) {
-      await lark.updateRecord(TABLES.orders, hit.record_id, {
+      await updateRecordSafe(TABLES.orders, hit.record_id, {
         状态: ORDER_CANCELED,
         处理人: String(actor || 'system'),
         处理时间: nowISO(),
@@ -1317,7 +1334,7 @@ async function cancelShippingByNo(shipNo, actor, reason) {
   const s = ships.find((r) => String((r.fields || {})['申请单号'] || '') === String(shipNo));
   if (!s) return null;
   if (String(s.fields['状态'] || '') === '已取消') return null;
-  await lark.updateRecord(TABLES.shipping, s.record_id, {
+  await updateRecordSafe(TABLES.shipping, s.record_id, {
     状态: '已取消',
     处理人: String(actor || 'system'),
     备注: reason,
@@ -1429,14 +1446,14 @@ async function seedUsers() {
   if (!adminPwd || !bondedPwd) {
     throw new Error('首次初始化账号必须通过环境变量 ADMIN_PWD / BONDED_PWD 设置密码，生产环境禁止使用默认密码');
   }
-  await lark.createRecord(TABLES.users, {
+  await createRecordSafe(TABLES.users, {
     用户名: SUPER_USERNAME,
     密码哈希: hashPassword(adminPwd),
     角色: 'admin',
     显示名: SUPER_USERNAME,
     是否超管: '是',
   });
-  await lark.createRecord(TABLES.users, {
+  await createRecordSafe(TABLES.users, {
     用户名: 'bonded',
     密码哈希: hashPassword(bondedPwd),
     角色: 'bonded',
@@ -1458,7 +1475,7 @@ async function changePassword(username, oldPwd, newPwd, actor) {
     throw new Error('无权修改该账号密码');
   }
   if (!newPwd || newPwd.length < 6) throw new Error('新密码至少 6 位');
-  await lark.updateRecord(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
+  await updateRecordSafe(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
   await audit(actor ? actor.username : 'system', 'change_password', username, '');
 }
 
@@ -1489,7 +1506,7 @@ async function createUser(payload, actor) {
   if (!pwd || pwd.length < 6) throw new Error('密码至少 6 位');
   const users = await lark.listRecords(TABLES.users);
   if (users.some((r) => r.fields['用户名'] === username)) throw new Error('用户名已存在');
-  const rec = await lark.createRecord(TABLES.users, {
+  const rec = await createRecordSafe(TABLES.users, {
     用户名: username,
     密码哈希: hashPassword(pwd),
     角色: role,
@@ -1527,7 +1544,7 @@ async function updateUser(recordId, payload, actor) {
     fields['密码哈希'] = hashPassword(p);
   }
   if (Object.keys(fields).length === 0) return { ok: true, unchanged: true };
-  await lark.updateRecord(TABLES.users, recordId, fields);
+  await updateRecordSafe(TABLES.users, recordId, fields);
   await audit(actor ? actor.username : 'system', 'update_user', rec.fields['用户名'], JSON.stringify(Object.keys(fields)));
   return { ok: true };
 }
@@ -1539,7 +1556,7 @@ async function updateUserPerms(recordId, perms, actor) {
   if (isSuperUser(rec)) throw new Error('超级管理员拥有全部权限，无需修改');
   if (!Array.isArray(perms)) throw new Error('权限格式错误');
   const clean = perms.filter((k) => ALL_PERM_KEYS.includes(k));
-  await lark.updateRecord(TABLES.users, recordId, { 权限: JSON.stringify(clean) });
+  await updateRecordSafe(TABLES.users, recordId, { 权限: JSON.stringify(clean) });
   await audit(actor ? actor.username : 'system', 'update_perms', rec.fields['用户名'], clean.join(','));
   return { ok: true, perms: clean };
 }
@@ -1573,7 +1590,7 @@ async function handoverCrmCustomers(fromUsername, toUser) {
     const oldName = String(f['建档人姓名'] || from);
     const note = String(f['备注'] || '');
     const append = `原建档人 ${oldName} 账号已删除，客户转交 ${toName}`;
-    await lark.updateRecord(TABLES.crm_customers, r.record_id, {
+    await updateRecordSafe(TABLES.crm_customers, r.record_id, {
       建档人: toUser.username,
       建档人姓名: toName,
       备注: (note ? `${note}；${append}` : append).slice(0, 500),
@@ -1612,7 +1629,7 @@ async function createRegistration(payload) {
   if (regs.some((r) => r.fields['联系电话'] === phone && r.fields['状态'] !== '已拒绝')) {
     throw new Error('该联系电话已有申请在处理中，请等待管理员审批');
   }
-  const rec = await lark.createRecord(TABLES.registrations, {
+  const rec = await createRecordSafe(TABLES.registrations, {
     操作单位: unit,
     操作人姓名: name,
     联系电话: phone,
@@ -1635,7 +1652,7 @@ async function approveRegistration(recordId, approver) {
   if (!role) throw new Error('归属信息无效，无法通过');
   const users = await lark.listRecords(TABLES.users);
   if (users.some((r) => r.fields['用户名'] === phone)) throw new Error('该联系电话已存在账号，无法通过');
-  await lark.createRecord(TABLES.users, {
+  await createRecordSafe(TABLES.users, {
     用户名: phone,
     密码哈希: rec.fields['密码哈希'],
     角色: role,
@@ -1643,7 +1660,7 @@ async function approveRegistration(recordId, approver) {
     邮箱: rec.fields['邮箱'] || '',
   });
   const who = approver ? approver.display_name || approver.username : 'admin';
-  await lark.updateRecord(TABLES.registrations, recordId, { 状态: '已通过', 审批人: who, 审批时间: nowISO() });
+  await updateRecordSafe(TABLES.registrations, recordId, { 状态: '已通过', 审批人: who, 审批时间: nowISO() });
   await audit(approver ? approver.username : 'system', 'approve_registration', phone, `归属=${rec.fields['归属']}`);
   return { ok: true, username: phone, role, display_name: name };
 }
@@ -1653,7 +1670,7 @@ async function rejectRegistration(recordId, approver, note) {
   if (!rec) throw new Error('申请记录不存在');
   if (rec.fields['状态'] !== '待审批') throw new Error('该申请已处理，无法重复审批');
   const who = approver ? approver.display_name || approver.username : 'admin';
-  await lark.updateRecord(TABLES.registrations, recordId, { 状态: '已拒绝', 审批人: who, 审批时间: nowISO(), 备注: note || '' });
+  await updateRecordSafe(TABLES.registrations, recordId, { 状态: '已拒绝', 审批人: who, 审批时间: nowISO(), 备注: note || '' });
   await audit(approver ? approver.username : 'system', 'reject_registration', rec.fields['联系电话'] || recordId, note || '');
   return { ok: true };
 }
@@ -1680,7 +1697,7 @@ async function requestPasswordReset(payload) {
 
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const expire = new Date(now + 10 * 60000).toISOString();
-  await lark.createRecord(TABLES.reset_codes, {
+  await createRecordSafe(TABLES.reset_codes, {
     账号: username,
     邮箱: email,
     验证码: code,
@@ -1712,8 +1729,8 @@ async function confirmPasswordReset(payload) {
     .filter((c) => c.fields['账号'] === username && c.fields['已使用'] !== '是' && new Date(c.fields['过期时间']).getTime() > now)
     .sort((a, b) => new Date(b.fields['创建时间']) - new Date(a.fields['创建时间']))[0];
   if (!valid || valid.fields['验证码'] !== code) throw new Error('验证码错误或已过期');
-  await lark.updateRecord(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
-  await lark.updateRecord(TABLES.reset_codes, valid.record_id, { 已使用: '是' });
+  await updateRecordSafe(TABLES.users, user.record_id, { 密码哈希: hashPassword(newPwd) });
+  await updateRecordSafe(TABLES.reset_codes, valid.record_id, { 已使用: '是' });
   await audit(username, 'reset_password', username, '通过邮箱验证码重置密码');
   return { ok: true, username };
 }
@@ -1729,7 +1746,7 @@ function isTestNotice(username, payload) {
 }
 async function createNotification(username, payload) {
   if (isTestNotice(username, payload)) return null;
-  return lark.createRecord(TABLES.notifications, {
+  return createRecordSafe(TABLES.notifications, {
     接收人: username,
     类型: payload['类型'] || '通用',
     标题: payload['标题'] || '',
@@ -1768,7 +1785,7 @@ async function listNotifications(actor) {
 async function markNotificationRead(actor, recordId) {
   const rec = await lark.getRecord(TABLES.notifications, recordId);
   if (!rec || rec.fields['接收人'] !== actor.username) throw new Error('通知不存在');
-  await lark.updateRecord(TABLES.notifications, recordId, { 已读: '是' });
+  await updateRecordSafe(TABLES.notifications, recordId, { 已读: '是' });
   return { ok: true };
 }
 function notificationCategory(rec) {
@@ -1810,7 +1827,7 @@ async function deductBonded(productName, qty, info) {
     const take = Math.min(x.qty, remaining);
     const f = x.fields;
     // eslint-disable-next-line no-await-in-loop
-    await lark.createRecord(TABLES.pickup, {
+    await createRecordSafe(TABLES.pickup, {
       产品名称: f['产品名称'] || '',
       货物来源: f['货物来源'] || '',
       货柜号: f['货柜号'] || '',
@@ -1842,7 +1859,7 @@ async function deductShanghai(productName, qty, info) {
   const rows_out = await lark.listRecords(TABLES.shanghai_out);
   const avail = await shanghaiAvailable(rows_in, rows_out, productName);
   if (avail < qty) throw new Error(`上海仓「${productName}」库存不足（现存 ${avail}，需 ${qty}）`);
-  await lark.createRecord(TABLES.shanghai_out, {
+  await createRecordSafe(TABLES.shanghai_out, {
     产品名称: productName,
     批次号: '',
     出库日期: todayStr(),
@@ -1903,7 +1920,7 @@ async function createShipRequest(actor, payload) {
   if (!purpose) throw new Error('请填写用途');
   if (!receive) throw new Error('请填写收货信息');
   const orderNo = 'FH' + Date.now();
-  const rec = await lark.createRecord(TABLES.shipping, {
+  const rec = await createRecordSafe(TABLES.shipping, {
     申请单号: orderNo,
     产品名称: product,
     数量: qty,
@@ -2088,7 +2105,7 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
       samplePatch['扣减批次'] = ded.batches;
       samplePatch['扣减出库'] = ded.records.map((r) => r.record_id).join(',');
       // 先落扣减痕迹再完成：若本次请求超时后被重试，凭「折算kg」判定已扣过，避免重复扣库存
-      await lark.updateRecord(TABLES.shipping, recordId, {
+      await updateRecordSafe(TABLES.shipping, recordId, {
         折算kg: ded.kg,
         扣减批次: ded.batches,
         扣减出库: samplePatch['扣减出库'],
@@ -2111,7 +2128,7 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
     }
   }
 
-  await lark.updateRecord(TABLES.shipping, recordId, {
+  await updateRecordSafe(TABLES.shipping, recordId, {
     状态: '已完成',
     处理人: actor.username,
     处理方式: method,
@@ -2124,7 +2141,7 @@ async function handleShipRequest(actor, recordId, payload, ctx) {
   });
   // 客户订单状态与完成通知互不依赖，并行写入减少一次串行往返
   const orderUpdateTask = (linked && linked.fields['状态'] !== ORDER_SHIPPED)
-    ? lark.updateRecord(TABLES.orders, linked.record_id, {
+    ? updateRecordSafe(TABLES.orders, linked.record_id, {
       状态: ORDER_SHIPPED,
       处理人: actor.display_name,
       处理时间: nowISO(),
@@ -2182,7 +2199,7 @@ async function putBackOutboundRecords(removed) {
   const ids = [];
   for (const x of removed) {
     try {
-      const r = await lark.createRecord(TABLES[x.key], x.fields);
+      const r = await createRecordSafe(TABLES[x.key], x.fields);
       if (r && r.record_id) ids.push(r.record_id);
     } catch (e) { console.error('restore outbound failed:', e.message); }
   }
@@ -2210,7 +2227,7 @@ async function reviseSampleDeduction(actor, rec, next) {
     // 新值扣不动：把原出库原样恢复，记录保持修改前状态
     const back = await putBackOutboundRecords(removed);
     if (back.length) {
-      try { await lark.updateRecord(TABLES.shipping, rec.record_id, { 扣减出库: back.join(',') }); } catch (e2) { /* 忽略 */ }
+      try { await updateRecordSafe(TABLES.shipping, rec.record_id, { 扣减出库: back.join(',') }); } catch (e2) { /* 忽略 */ }
     }
     throw new Error(`库存调整失败，记录未改动：${e.message}`);
   }
@@ -2264,7 +2281,7 @@ async function updateShipFields(actor, recordId, body) {
     }
   }
   if (!Object.keys(f).length) throw new Error('没有需要更新的内容');
-  await lark.updateRecord(TABLES.shipping, recordId, f);
+  await updateRecordSafe(TABLES.shipping, recordId, f);
   await audit(actor.username, 'ship_edit', rec.fields['申请单号'] || recordId, auditDetail(f));
   return { ok: true, fields: f };
 }
@@ -3030,7 +3047,7 @@ async function createPickupRows(rows, actor) {
     const qty = Number(f['发货数量']) || 0;
     const date = f['出库日期'] || todayStr();
     // eslint-disable-next-line no-await-in-loop
-    const createdRec = await lark.createRecord(TABLES.pickup, {
+    const createdRec = await createRecordSafe(TABLES.pickup, {
       ...f,
       '小计(kg)': calcSubtotal(f['产品规格'], qty),
       出库日期: date,
@@ -3170,7 +3187,7 @@ async function pickup(actor, payload) {
     });
   }
   // 出库申请及记录（收货方非上海仓时即为直接对外出库）
-  const createdPickup = await lark.createRecord(TABLES.pickup, {
+  const createdPickup = await createRecordSafe(TABLES.pickup, {
     ...base,
     发货数量: qty,
     收货方: receiver,
@@ -3214,7 +3231,7 @@ async function addDict(type, value, actor) {
   const rows = await lark.listRecords(TABLES.dict);
   const exists = rows.some((r) => String(r.fields['类型'] || '').trim() === t && String(r.fields['值'] || '').trim() === v);
   if (!exists) {
-    await lark.createRecord(TABLES.dict, { 类型: t, 值: v, 创建时间: nowISO(), 创建人: actor || '' });
+    await createRecordSafe(TABLES.dict, { 类型: t, 值: v, 创建时间: nowISO(), 创建人: actor || '' });
     await audit(actor, 'dict_add', `${t}:${v}`, '');
   }
   return { ok: true, values: await listDict(t) };
@@ -3362,7 +3379,7 @@ async function createCustomerOrder(payload, identity) {
       if (salesManager) fields['服务销售经理'] = salesManager;
       if (requestId) fields['请求ID'] = requestId;
     } catch (e) { console.error('ensure order extra fields failed:', e.message); }
-    const rec = await lark.createRecord(TABLES.orders, fields);
+    const rec = await createRecordSafe(TABLES.orders, fields);
     if (requestId) rememberRequest(orderRequestCache, requestId, { 订单号: orderNo, record_id: rec.record_id });
     const summary = type === '采购' ? `${product} ${qty}${unit}` : (sampleNote || product || '样品需求');
     // 订单已落库：通知失败只能记录（通知状态=待补发），绝不能把成功创建说成提交失败
@@ -3380,7 +3397,7 @@ async function createCustomerOrder(payload, identity) {
       console.error(`order notify failed (${orderNo}):`, e.message);
     }
     try {
-      await lark.updateRecord(TABLES.orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
+      await updateRecordSafe(TABLES.orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
     } catch (e) { console.error(`order notify status write failed (${orderNo}):`, e.message); }
     await audit('客户下单', 'customer_order', orderNo, `${type} ${company}${notified ? '' : '（通知失败待补发）'}`);
     // 填写了「服务销售经理」的索样订单：自动进入客户档案并关联该销售（失败不影响下单主流程）
@@ -3424,7 +3441,7 @@ async function resendOrderNotification(actor, recordId) {
     关联单号: orderNo,
     关联记录ID: recordId,
   });
-  await lark.updateRecord(TABLES.orders, recordId, { 通知状态: '已补发' });
+  await updateRecordSafe(TABLES.orders, recordId, { 通知状态: '已补发' });
   await audit(actor && actor.username, 'order_notify_resend', orderNo || recordId, '');
   return { ok: true };
 }
@@ -3481,11 +3498,11 @@ async function autoCreateCrmFromSampleOrder(company, payload, orderNo) {
     patch['最后编辑人'] = '索样自动建档';
     patch['最后编辑时间'] = now;
     patch['更新时间'] = now;
-    await lark.updateRecord(TABLES.crm_customers, hit.record_id, patch);
+    await updateRecordSafe(TABLES.crm_customers, hit.record_id, patch);
     await audit('sample_auto', 'crm_customer_update', name, `索样自动补全：${Object.keys(patch).join('、')}`);
     return { created: false, matched: hit.record_id };
   }
-  const created = await lark.createRecord(TABLES.crm_customers, {
+  const created = await createRecordSafe(TABLES.crm_customers, {
     客户名称: name,
     联系人: contact,
     联系电话: phone,
@@ -3563,7 +3580,7 @@ async function assignSampleAutoCustomers(actor) {
   for (const x of targets) {
     const hit = byName.get(norm(x.owner));
     if (!hit) { unmatched += 1; continue; }
-    await lark.updateRecord(TABLES.crm_customers, x.id, {
+    await updateRecordSafe(TABLES.crm_customers, x.id, {
       建档人: hit.username,
       建档人姓名: hit.name,
       最后编辑人: actor && actor.username,
@@ -3611,7 +3628,7 @@ async function confirmOrderRecord(actor, rec) {
     收货信息: receive,
     申请类型: isSample ? '发样' : '采购发货',
   });
-  await lark.updateRecord(TABLES.orders, rec.record_id, {
+  await updateRecordSafe(TABLES.orders, rec.record_id, {
     状态: ORDER_CONFIRMED,
     处理人: actor.display_name,
     处理时间: nowISO(),
@@ -3696,7 +3713,7 @@ async function cancelCustomerOrder(actor, recordId, note) {
   if (!rec) throw new Error('订单不存在');
   const f = rec.fields;
   if (f['状态'] === ORDER_SHIPPED) throw new Error('已发货订单无法取消');
-  await lark.updateRecord(TABLES.orders, recordId, {
+  await updateRecordSafe(TABLES.orders, recordId, {
     状态: ORDER_CANCELED,
     处理人: actor.display_name,
     处理时间: nowISO(),
@@ -4247,7 +4264,7 @@ async function shopRegister(payload) {
   if (rows.some((r) => String(r.fields['手机号'] || '').trim() === phone)) {
     throw new Error('该手机号已注册，请直接登录');
   }
-  const rec = await lark.createRecord(TABLES.shop_customers, {
+  const rec = await createRecordSafe(TABLES.shop_customers, {
     客户编号: genShopCustomerNo(),
     手机号: phone,
     密码哈希: hashPassword(password),
@@ -4302,7 +4319,7 @@ async function updateShopProfile(recordId, body) {
   if (body['营业执照'] !== undefined) fields['营业执照'] = String(body['营业执照'] || '').trim();
   if (body['地址簿'] !== undefined) fields['地址簿'] = JSON.stringify(parseShopList(body['地址簿']));
   if (!Object.keys(fields).length) return { ok: true };
-  await lark.updateRecord(TABLES.shop_customers, recordId, fields);
+  await updateRecordSafe(TABLES.shop_customers, recordId, fields);
   return { ok: true };
 }
 async function changeShopPassword(recordId, oldPwd, newPwd) {
@@ -4311,7 +4328,7 @@ async function changeShopPassword(recordId, oldPwd, newPwd) {
   if (!rec) throw new Error('账号不存在');
   if (!verifyPassword(String(oldPwd || ''), rec.fields['密码哈希'])) throw new Error('原密码不正确');
   assertShopPassword(newPwd, '新密码');
-  await lark.updateRecord(TABLES.shop_customers, recordId, { 密码哈希: hashPassword(String(newPwd)) });
+  await updateRecordSafe(TABLES.shop_customers, recordId, { 密码哈希: hashPassword(String(newPwd)) });
   return { ok: true };
 }
 
@@ -4468,7 +4485,7 @@ async function createShopOrder(customer, payload) {
       更新时间: nowISO(),
     };
     if (requestId) fields['请求ID'] = requestId;
-    const rec = await lark.createRecord(TABLES.shop_orders, fields);
+    const rec = await createRecordSafe(TABLES.shop_orders, fields);
     if (requestId) rememberRequest(shopRequestCache, requestId, { 订单号: orderNo, record_id: rec.record_id, 金额: total });
     // 明细必须写入（缺行就是错账）；通知与日志失败不能反过来说「下单失败」
     await lark.batchCreate(TABLES.shop_items, lines.map((l) => ({ ...l, 订单号: orderNo })));
@@ -4486,7 +4503,7 @@ async function createShopOrder(customer, payload) {
       console.error(`shop order notify failed (${orderNo}):`, e.message);
     }
     try {
-      await lark.updateRecord(TABLES.shop_orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
+      await updateRecordSafe(TABLES.shop_orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
     } catch (e) { console.error(`shop order notify status write failed (${orderNo}):`, e.message); }
     try {
       await audit('shop_customer', 'shop_order', orderNo, `${customer.company || ''} ¥${total}${notified ? '' : '（通知失败待补发）'}`);
@@ -4510,7 +4527,7 @@ async function uploadShopProof(customerCode, orderId, fileName, buf, contentType
   const status = String(rec.fields['状态'] || '');
   if (status !== SHOP_UNPAID && status !== SHOP_PROOF) throw new Error('该订单当前状态无需上传付款凭证');
   const fileToken = await lark.uploadMedia(fileName, buf, contentType);
-  await lark.updateRecord(TABLES.shop_orders, orderId, {
+  await updateRecordSafe(TABLES.shop_orders, orderId, {
     付款水单: fileToken,
     水单文件名: fileName,
     状态: SHOP_PROOF,
@@ -4543,7 +4560,7 @@ async function cancelShopOrderByCustomer(customerCode, orderId) {
   if (String(rec.fields['客户编号'] || '') !== String(customerCode)) throw new Error('订单不存在');
   const status = String(rec.fields['状态'] || '');
   if (status !== SHOP_UNPAID && status !== SHOP_PROOF) throw new Error('已进入发货流程的订单无法自行取消，请联系业务经理');
-  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_CANCELED, 更新时间: nowISO() });
+  await updateRecordSafe(TABLES.shop_orders, orderId, { 状态: SHOP_CANCELED, 更新时间: nowISO() });
   await audit('shop_customer', 'shop_order_cancel', String(rec.fields['订单号'] || orderId), '');
   return { ok: true };
 }
@@ -4591,7 +4608,7 @@ async function adminSaveShopProduct(actor, id, body) {
   const fields = shopProductFields(body || {});
   if (id) {
     fields['更新时间'] = nowISO();
-    await lark.updateRecord(TABLES.shop_products, id, fields);
+    await updateRecordSafe(TABLES.shop_products, id, fields);
     const rec = await lark.getRecord(TABLES.shop_products, id);
     if (body && body['价格'] !== undefined) await saveShopPrices(String(rec.fields['商品编号'] || ''), body['价格']);
     await audit(actor.username, 'shop_product_update', String(rec.fields['商品名称'] || id), '');
@@ -4605,7 +4622,7 @@ async function adminSaveShopProduct(actor, id, body) {
   fields['库存显示'] = fields['库存显示'] || '自动';
   fields['创建时间'] = nowISO();
   fields['更新时间'] = nowISO();
-  const rec = await lark.createRecord(TABLES.shop_products, fields);
+  const rec = await createRecordSafe(TABLES.shop_products, fields);
   if (body && body['价格'] !== undefined) await saveShopPrices(fields['商品编号'], body['价格']);
   await audit(actor.username, 'shop_product_create', fields['商品名称'], fields['商品编号']);
   return { ok: true, id: rec.record_id, 商品编号: fields['商品编号'] };
@@ -4634,7 +4651,7 @@ async function adminConfirmShopPayment(actor, orderId) {
   if (!rec) throw new Error('订单不存在');
   const status = String(rec.fields['状态'] || '');
   if (status !== SHOP_PROOF && status !== SHOP_UNPAID) throw new Error('该订单当前状态无法确认收款');
-  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_PAID, 付款时间: nowISO(), 更新时间: nowISO() });
+  await updateRecordSafe(TABLES.shop_orders, orderId, { 状态: SHOP_PAID, 付款时间: nowISO(), 更新时间: nowISO() });
   await audit(actor.username, 'shop_confirm_payment', String(rec.fields['订单号'] || orderId), `¥${round2(rec.fields['商品总额'])}`);
   return { ok: true };
 }
@@ -4661,7 +4678,7 @@ async function adminShipShopOrder(actor, orderId) {
     申请类型: '采购发货',
   })));
   const shipNos = ships.map((s) => s['申请单号']);
-  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_SHIPPED, 发货单号: shipNos.join(','), 更新时间: nowISO() });
+  await updateRecordSafe(TABLES.shop_orders, orderId, { 状态: SHOP_SHIPPED, 发货单号: shipNos.join(','), 更新时间: nowISO() });
   await audit(actor.username, 'shop_ship', String(f['订单号'] || orderId), shipNos.join(','));
   return { ok: true, 发货单号: shipNos.join(',') };
 }
@@ -4670,7 +4687,7 @@ async function adminFinishShopOrder(actor, orderId) {
   const rec = await lark.getRecord(TABLES.shop_orders, orderId);
   if (!rec) throw new Error('订单不存在');
   if (String(rec.fields['状态'] || '') !== SHOP_SHIPPED) throw new Error('只有「已发货」的订单可以标记完成');
-  await lark.updateRecord(TABLES.shop_orders, orderId, { 状态: SHOP_DONE, 更新时间: nowISO() });
+  await updateRecordSafe(TABLES.shop_orders, orderId, { 状态: SHOP_DONE, 更新时间: nowISO() });
   await audit(actor.username, 'shop_order_done', String(rec.fields['订单号'] || orderId), '');
   return { ok: true };
 }
@@ -4680,7 +4697,7 @@ async function adminCancelShopOrder(actor, orderId, note) {
   if (!rec) throw new Error('订单不存在');
   const status = String(rec.fields['状态'] || '');
   if (status === SHOP_SHIPPED || status === SHOP_DONE) throw new Error('已发货/已完成的订单无法取消');
-  await lark.updateRecord(TABLES.shop_orders, orderId, {
+  await updateRecordSafe(TABLES.shop_orders, orderId, {
     状态: SHOP_CANCELED,
     备注: String(note || rec.fields['备注'] || ''),
     更新时间: nowISO(),
@@ -4705,7 +4722,7 @@ async function adminReviewShopCustomer(actor, id, approve, note) {
     审核时间: nowISO(),
   };
   if (note !== undefined) fields['备注'] = String(note || '');
-  await lark.updateRecord(TABLES.shop_customers, id, fields);
+  await updateRecordSafe(TABLES.shop_customers, id, fields);
   await audit(actor.username, approve ? 'shop_customer_approve' : 'shop_customer_reject', String(rec.fields['公司名称'] || id), String(rec.fields['手机号'] || ''));
   return { ok: true };
 }
@@ -4719,7 +4736,7 @@ async function adminUpdateShopCustomer(actor, id, body) {
     fields['密码哈希'] = hashPassword(String(body['新密码']));
   }
   if (!Object.keys(fields).length) return { ok: true };
-  await lark.updateRecord(TABLES.shop_customers, id, fields);
+  await updateRecordSafe(TABLES.shop_customers, id, fields);
   await audit(actor.username, 'shop_customer_update', id, Object.keys(fields).join(','));
   return { ok: true };
 }
@@ -4979,7 +4996,7 @@ async function saveWebsiteProductImage(actor, id, fileName, contentType, buf) {
     : security.sniffType(buf) === 'webp' ? 'image/webp' : 'image/jpeg';
   const token = await lark.uploadMedia(fileName, buf, mime);
   const img = websiteProductImageUrl(id, token);
-  await lark.updateRecord(TABLES.website_products, id, {
+  await updateRecordSafe(TABLES.website_products, id, {
     图片文件: token,
     图片附件: [{ file_token: token }],
     主图: img,
@@ -5068,7 +5085,7 @@ async function adminSaveWebsiteProduct(actor, id, body) {
       if (!series.some((row) => String(row.fields['系列编码'] || '') === fields['系列编码'])) throw new Error('所属系列不存在');
     }
     fields['更新时间'] = nowISO();
-    await lark.updateRecord(TABLES.website_products, id, fields);
+    await updateRecordSafe(TABLES.website_products, id, fields);
     await audit(actor.username, 'website_product_update', String(rec.fields['中文名称'] || id), Object.keys(fields).join(','));
     return { ok: true, id };
   }
@@ -5087,7 +5104,7 @@ async function adminSaveWebsiteProduct(actor, id, body) {
   fields['上架状态'] = fields['上架状态'] || '上架';
   fields['创建时间'] = nowISO();
   fields['更新时间'] = nowISO();
-  const rec = await lark.createRecord(TABLES.website_products, fields);
+  const rec = await createRecordSafe(TABLES.website_products, fields);
   await audit(actor.username, 'website_product_create', fields['中文名称'], fields['产品编码']);
   return { ok: true, id: rec.record_id, code: fields['产品编码'] };
 }
@@ -5107,7 +5124,7 @@ async function adminSaveWebsiteSeries(actor, recordId, body) {
     if (!rec) throw new Error('系列不存在');
     delete fields['系列编码'];
     fields['更新时间'] = nowISO();
-    await lark.updateRecord(TABLES.website_series, recordId, fields);
+    await updateRecordSafe(TABLES.website_series, recordId, fields);
     await audit(actor.username, 'website_series_update', String(rec.fields['中文名称'] || recordId), Object.keys(fields).join(','));
     return { ok: true, id: String(rec.fields['系列编码'] || '') };
   }
@@ -5118,7 +5135,7 @@ async function adminSaveWebsiteSeries(actor, recordId, body) {
   fields['上架状态'] = fields['上架状态'] || '上架';
   fields['创建时间'] = nowISO();
   fields['更新时间'] = nowISO();
-  const rec = await lark.createRecord(TABLES.website_series, fields);
+  const rec = await createRecordSafe(TABLES.website_series, fields);
   await audit(actor.username, 'website_series_create', fields['中文名称'], fields['系列编码']);
   return { ok: true, id: fields['系列编码'], recordId: rec.record_id };
 }
@@ -5208,13 +5225,13 @@ async function saveStockStatus(actor, name, supplier, status, note) {
   const hit = rows.find((r) => String(r.fields['产品名称'] || '').trim() === product
     && String(r.fields['供应商'] || '').trim() === sup);
   if (hit) {
-    await lark.updateRecord(TABLES.stock_status, hit.record_id, {
+    await updateRecordSafe(TABLES.stock_status, hit.record_id, {
       状态: value,
       备注: remark,
       更新时间: nowISO(),
     });
   } else {
-    await lark.createRecord(TABLES.stock_status, {
+    await createRecordSafe(TABLES.stock_status, {
       产品名称: product,
       供应商: sup,
       状态: value,
@@ -5414,11 +5431,11 @@ async function saveCrmCustomer(actor, recordId, input) {
   if (recordId) {
     const hit = rows.find((r) => r.record_id === recordId);
     if (!hit) throw new Error('客户不存在');
-    await lark.updateRecord(TABLES.crm_customers, recordId, { ...fields, 最后编辑人: who, 最后编辑时间: nowISO(), 更新时间: nowISO() });
+    await updateRecordSafe(TABLES.crm_customers, recordId, { ...fields, 最后编辑人: who, 最后编辑时间: nowISO(), 更新时间: nowISO() });
     await audit(actor && actor.username, 'crm_customer_update', fields['客户名称'], auditDetail(fields));
     return { ok: true, id: recordId, editor: who };
   }
-  const created = await lark.createRecord(TABLES.crm_customers, {
+  const created = await createRecordSafe(TABLES.crm_customers, {
     ...fields,
     建档人: (actor && actor.username) || 'system',
     建档人姓名: who,
@@ -5467,11 +5484,11 @@ async function saveCrmFollowup(actor, recordId, input) {
   const exists = customers.some((r) => String(r.fields['客户名称'] || '').trim() === fields['客户名称']);
   if (!exists) throw new Error(`客户「${fields['客户名称']}」不在客户档案中，请先建档`);
   if (recordId) {
-    await lark.updateRecord(TABLES.crm_followups, recordId, fields);
+    await updateRecordSafe(TABLES.crm_followups, recordId, fields);
     await audit(actor.username, 'crm_followup_update', fields['客户名称'], String(fields['跟进日期']));
     return { ok: true, id: recordId };
   }
-  const created = await lark.createRecord(TABLES.crm_followups, { ...fields, 创建时间: nowISO() });
+  const created = await createRecordSafe(TABLES.crm_followups, { ...fields, 创建时间: nowISO() });
   await audit(actor.username, 'crm_followup_create', fields['客户名称'], String(fields['跟进日期']));
   return { ok: true, id: created && created.record_id };
 }
@@ -5559,11 +5576,11 @@ async function saveCrmProject(actor, recordId, input) {
     const stageChanged = String(hit.fields['阶段'] || '') !== fields['阶段'];
     const patch = { ...fields, 更新时间: nowISO() };
     if (stageChanged) patch['阶段变更时间'] = nowISO();
-    await lark.updateRecord(TABLES.crm_projects, recordId, patch);
+    await updateRecordSafe(TABLES.crm_projects, recordId, patch);
     await audit(actor.username, 'crm_project_update', fields['项目名称'], stageChanged ? `阶段 ${hit.fields['阶段'] || ''} → ${fields['阶段']}` : auditDetail(fields));
     return { ok: true, id: recordId, stage: fields['阶段'] };
   }
-  const created = await lark.createRecord(TABLES.crm_projects, { ...fields, 阶段变更时间: nowISO(), 创建时间: nowISO(), 更新时间: nowISO() });
+  const created = await createRecordSafe(TABLES.crm_projects, { ...fields, 阶段变更时间: nowISO(), 创建时间: nowISO(), 更新时间: nowISO() });
   await audit(actor.username, 'crm_project_create', fields['项目名称'], `${fields['客户名称']} / ${fields['阶段']}`);
   return { ok: true, id: created && created.record_id, stage: fields['阶段'] };
 }
@@ -5581,7 +5598,7 @@ async function advanceCrmProject(actor, recordId, direction) {
   if (nextIdx < 0) throw new Error(`「${current}」已是最前阶段`);
   if (nextIdx >= CRM_PROJECT_STAGES.length) throw new Error(`「${current}」已是最后阶段`);
   const next = CRM_PROJECT_STAGES[nextIdx];
-  await lark.updateRecord(TABLES.crm_projects, recordId, { 阶段: next, 阶段变更时间: nowISO(), 更新时间: nowISO() });
+  await updateRecordSafe(TABLES.crm_projects, recordId, { 阶段: next, 阶段变更时间: nowISO(), 更新时间: nowISO() });
   await audit(actor.username, 'crm_project_stage', String(hit.fields['项目名称'] || recordId), `${current} → ${next}`);
   return { ok: true, from: current, stage: next };
 }
@@ -5861,7 +5878,7 @@ async function saveDoc(user, fields, file) {
   const uploader = actor;
   const uploadedAt = nowISO();
   const sizeKB = Math.max(1, Math.round(buf.length / 1024));
-  const rec = await lark.createRecord(TABLES.product_docs, {
+  const rec = await createRecordSafe(TABLES.product_docs, {
     ...norm,
     文件: [{ file_token: token }],
     文件名: fileName,
@@ -5909,7 +5926,7 @@ async function voidDoc(user, recordId, reason) {
   const oldNote = String(rec.fields['备注'] || '');
   const stamp = todayStr();
   const note = `${oldNote ? `${oldNote}；` : ''}【已作废】${why || '未填写原因'}（${actor} ${stamp}）`.slice(0, 500);
-  await lark.updateRecord(TABLES.product_docs, id, { 作废: '是', 备注: note });
+  await updateRecordSafe(TABLES.product_docs, id, { 作废: '是', 备注: note });
   await audit(actor, 'doc_void', `${String(rec.fields['产品名称'] || '')} / ${String(rec.fields['供应商'] || '')}`, `${String(rec.fields['资料名称'] || id)}：${why || '未填写原因'}`);
   return { ok: true, id };
 }
