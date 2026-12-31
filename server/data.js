@@ -1264,8 +1264,58 @@ async function deleteRow(key, recordId, actor) {
 // 出库申请取消（删除）后的下游联动（统一入口）：
 // 销售出库会派生 订单(待处理发货需求) → 发货申请/发货记录(shipping) → 销售记录(sales)，
 // 上游取消后下游必须一并取消/清除，避免「上游已取消、下游仍计入发货历史/已发货统计/销量」。
+// 上游出库记录被删除后，清理由它自动派生的下游记录（不区分用途）：
+// 1) 生产使用明细：按 来源出库记录ID / 关联出库记录ID 命中；仅删除「未完成、无产出、未生成产出入库」的，
+//    已投产或已完成的不动，只计数返回，避免误删已发生的生产
+// 2) 下游仓库入库：备注里带「来源出库:<id>」标记的自动入库记录
+async function removeDownstreamAuto(srcId, f, actor) {
+  const out = { removedProduction: 0, keptProduction: 0, removedInbound: 0 };
+  const id = String(srcId || '');
+  if (!id) return out;
+  const prodTable = TABLES.production;
+  if (prodTable) {
+    try {
+      const rows = await lark.listRecords(prodTable);
+      const linked = rows.filter((r) => {
+        const x = r.fields || {};
+        return String(x['来源出库记录ID'] || '') === id || String(x['关联出库记录ID'] || '') === id;
+      });
+      const removable = linked.filter((r) => {
+        const x = r.fields || {};
+        if (String(x['状态'] || '') === '已完成') return false;
+        if (Number(x['产出数量'] || 0) > 0) return false;
+        if (String(x['产出入库记录ID'] || '').trim()) return false;
+        return true;
+      });
+      if (removable.length) {
+        await lark.batchDelete(prodTable, removable.map((r) => r.record_id));
+        out.removedProduction = removable.length;
+        await audit(actor, 'production_cascade_delete', `outbound:${id}`, `源出库记录已删除，自动清除 ${removable.length} 条生产使用明细`);
+      }
+      out.keptProduction = linked.length - removable.length;
+    } catch (e) { console.error('cascade production cleanup failed:', e.message); }
+  }
+  const tag = `来源出库:${id}`;
+  for (const k of ['shanghai_in', 'supp_in', 'bonded']) {
+    const tableId = TABLES[k];
+    if (!tableId) continue;
+    try {
+      const rows = await lark.listRecords(tableId);
+      const linked = rows.filter((r) => String((r.fields || {})['备注'] || '').includes(tag));
+      if (linked.length) {
+        await lark.batchDelete(tableId, linked.map((r) => r.record_id));
+        out.removedInbound += linked.length;
+        await audit(actor, 'inbound_cascade_delete', `outbound:${id}`, `源出库记录已删除，自动清除 ${linked.length} 条下游入库`);
+      }
+    } catch (e) { console.error(`cascade inbound cleanup failed (${k}):`, e.message); }
+  }
+  return out;
+}
 async function cancelLinkedChain(srcId, f, actor) {
-  const out = { orderCanceled: null, shipCanceled: null, removedSales: 0 };
+  const out = { orderCanceled: null, shipCanceled: null, removedSales: 0, removedProduction: 0, keptProduction: 0, removedInbound: 0 };
+  // 不论用途是什么，上游出库记录被删除后，由它自动生成的下游记录都要一并清掉：
+  // 生产使用明细（用途=生产）、下游仓库入库（收货方为仓库时自动生成）
+  Object.assign(out, await removeDownstreamAuto(srcId, f, actor));
   if (String(f['用途'] || '').trim() !== '销售') return out;
   const hit = await findLinkedOrder(srcId, f);
   if (hit) {
