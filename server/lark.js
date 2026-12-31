@@ -221,6 +221,23 @@ async function listRecordsRaw(tableId) {
   return out;
 }
 
+// 字段定义（含类型），恢复演练按原表结构建测试表时使用
+async function listFieldDefs(tableId) {
+  const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/fields?page_size=200`);
+  return (data.items || []).map((f) => ({
+    field_name: String(f.field_name || ''),
+    type: Number(f.type) || 1,
+    property: f.property || null,
+  }));
+}
+// 删除数据表（恢复演练用的临时测试表演练完即删）
+async function deleteTable(tableId) {
+  assertWritable();
+  const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}`, { method: 'DELETE' });
+  clearCache(tableId);
+  return data;
+}
+
 // 列出数据表字段名（用于幂等新增字段）
 async function listFields(tableId) {
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/fields?page_size=200`);
@@ -394,7 +411,7 @@ async function downloadMedia(fileToken) {
 }
 
 module.exports = {
-  listRecords, listRecordsRaw, getRecord, getRawFields, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
+  listRecords, listRecordsRaw, getRecord, getRawFields, createRecord, updateRecord, deleteRecord, createTable, listFields, listFieldDefs, deleteTable, createField,
   batchCreate, batchDelete, toCell, clearCache, uploadMedia, downloadMedia,
   RUNTIME, assertWritable,
 };

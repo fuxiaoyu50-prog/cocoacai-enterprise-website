@@ -106,9 +106,11 @@ async function main() {
       fs.writeFileSync(path.join(snapDir, file), buf);
       const ats = collectAttachments(key, rows);
       attachments.push(...ats);
+      const fieldCount = (await lark.listFields(tableId)).length;
       tables.push({
         key, label: LABELS[key] || key, table_id: tableId,
-        rows: rows.length, bytes: buf.length, sha256: sha256(buf), attachments: ats.length,
+        rows: rows.length, bytes: buf.length, sha256: sha256(buf),
+        attachments: ats.length, field_count: fieldCount,
       });
     } catch (e) {
       errors.push({ key, table_id: tableId, error: e.message });
