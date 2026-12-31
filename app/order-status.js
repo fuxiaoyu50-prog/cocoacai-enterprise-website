@@ -80,7 +80,7 @@
         if (!out.ok) { err.textContent = out.data.error || '查询失败'; return; }
         var list = (out.data && out.data.orders) || [];
         if (!list.length) {
-          res.innerHTML = '<p class="r-tip">' + (orderNo ? '没有查到这个编码，请核对后重试。索样提交成功页的订单号、后台给你的发样/发货单号都可以查。' : '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。') + '</p>';
+          res.innerHTML = '<p class="r-tip">' + (orderNo ? '没有查到这个编码，请核对后重试。完整订单号/发样单号可直接查；只记得尾号时请同时填写下单手机号。' : '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。') + '</p>';
           res.classList.remove('hidden');
           return;
         }

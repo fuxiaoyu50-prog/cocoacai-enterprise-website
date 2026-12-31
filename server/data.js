@@ -6,6 +6,9 @@ const smtp = require('./smtp');
 const wx = require('./wx');
 const catalogSeed = require('./catalog-seed');
 
+// 数据环境标识（只来自服务端进程环境变量，客户端无法改写）
+const IS_PROD_DATA = lark.RUNTIME.environment === 'production';
+
 const TABLES = {
   bonded: process.env.TABLE_BONDED || '',
   shanghai_in: process.env.TABLE_SHANGHAI_IN || '',
@@ -32,11 +35,13 @@ const TABLES = {
   // 产品资料库（COA / 检测报告 / 报关单等，内部使用；表 ID 首次使用时自动创建并记入字典「系统表ID」）
   product_docs: process.env.TABLE_PRODUCT_DOCS || '',
   // 氧芙商城（表 ID 已在飞书创建；环境变量优先，便于换库）
-  shop_products: process.env.TABLE_SHOP_PRODUCTS || 'tblkgEfi6iDxsFFv',
-  shop_prices: process.env.TABLE_SHOP_PRICES || 'tbl86GGfs2KFEDWe',
-  shop_customers: process.env.TABLE_SHOP_CUSTOMERS || 'tblqTWhwh3qfKodW',
-  shop_orders: process.env.TABLE_SHOP_ORDERS || 'tblyK05FJ4tgrGII',
-  shop_items: process.env.TABLE_SHOP_ITEMS || 'tbl0mVDMSBm3x7Ak',
+  // 预置表 ID 只在 production 环境生效：非生产环境未显式配置时留空，
+  // 由 ensureShopTable 走「字典找表 → 自动建表」，避免预览/测试环境误写生产商城表
+  shop_products: process.env.TABLE_SHOP_PRODUCTS || (IS_PROD_DATA ? 'tblkgEfi6iDxsFFv' : ''),
+  shop_prices: process.env.TABLE_SHOP_PRICES || (IS_PROD_DATA ? 'tbl86GGfs2KFEDWe' : ''),
+  shop_customers: process.env.TABLE_SHOP_CUSTOMERS || (IS_PROD_DATA ? 'tblqTWhwh3qfKodW' : ''),
+  shop_orders: process.env.TABLE_SHOP_ORDERS || (IS_PROD_DATA ? 'tblyK05FJ4tgrGII' : ''),
+  shop_items: process.env.TABLE_SHOP_ITEMS || (IS_PROD_DATA ? 'tbl0mVDMSBm3x7Ak' : ''),
 };
 
 // ---------- 权限模型 ----------
@@ -3184,7 +3189,12 @@ function ensureOrderExtraFields() {
   if (!orderExtraFieldsPromise) {
     orderExtraFieldsPromise = (async () => {
       const existing = new Set(await lark.listFields(TABLES.orders));
+      // 服务销售经理：H5/小程序索样时填写，便于跟进
+      // 请求ID：客户端幂等键，重复提交按它返回原订单
+      // 通知状态：通知失败时记「待补发」，可后台补发
       if (!existing.has('服务销售经理')) await lark.createField(TABLES.orders, '服务销售经理', 1);
+      if (!existing.has('请求ID')) await lark.createField(TABLES.orders, '请求ID', 1);
+      if (!existing.has('通知状态')) await lark.createField(TABLES.orders, '通知状态', 1);
     })().catch((e) => {
       orderExtraFieldsPromise = null;
       throw e;
@@ -3193,19 +3203,49 @@ function ensureOrderExtraFields() {
   return orderExtraFieldsPromise;
 }
 
-async function createCustomerOrder(payload) {
-  const type = String(payload['订单类型'] || '').trim();
+// ---------- 下单幂等（P0-3） ----------
+// 客户端每次提交带唯一 request_id；同一个 id 重复提交只返回第一次的订单号，不再建单。
+// 单进程下用 pending Map 合并并发重复提交，成功后用内存缓存 + 订单表「请求ID」双重去重，
+// 进程重启后仍能靠表内字段命中（不再依赖前端禁用按钮）。
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const orderRequestCache = new Map();
+const orderRequestPending = new Map();
+function normalizeRequestId(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (!REQUEST_ID_RE.test(s)) throw new Error('提交标识不正确，请刷新页面后重新提交');
+  return s;
+}
+async function findOrderByRequestId(requestId) {
+  if (!requestId || !TABLES.orders) return null;
+  const cached = orderRequestCache.get(requestId);
+  if (cached) return cached;
+  const rows = await lark.listRecords(TABLES.orders);
+  const rec = rows.find((r) => String((r.fields || {})['请求ID'] || '').trim() === requestId);
+  if (!rec) return null;
+  const hit = { 订单号: String(rec.fields['订单号'] || ''), record_id: rec.record_id };
+  orderRequestCache.set(requestId, hit);
+  return hit;
+}
+
+// identity 只来自后端验证过的登录身份（小程序 Token / 公众号 Code 换取），
+// 一律不再读请求 Body 里的 openid
+async function createCustomerOrder(payload, identity) {
+  const body = payload || {};
+  const type = String(body['订单类型'] || '').trim();
   if (type !== '采购' && type !== '样品') throw new Error('请选择订单类型');
-  const company = String(payload['品牌公司'] || '').trim();
-  const receiver = String(payload['收货人'] || '').trim();
-  const phone = String(payload['联系电话'] || '').trim();
-  const address = String(payload['收货地址'] || '').trim();
-  const purpose = String(payload['用途'] || '').trim();
-  const product = String(payload['产品名称'] || '').trim();
-  const unit = String(payload['单位'] || '').trim();
-  const sampleNote = String(payload['样品说明'] || '').trim();
-  const salesManager = String(payload['服务销售经理'] || '').trim();
-  const qty = Number(payload['数量']) || 0;
+  const company = String(body['品牌公司'] || '').trim();
+  const receiver = String(body['收货人'] || '').trim();
+  const phone = String(body['联系电话'] || '').trim();
+  const address = String(body['收货地址'] || '').trim();
+  const purpose = String(body['用途'] || '').trim();
+  const product = String(body['产品名称'] || '').trim();
+  const unit = String(body['单位'] || '').trim();
+  const sampleNote = String(body['样品说明'] || '').trim();
+  const salesManager = String(body['服务销售经理'] || '').trim();
+  const qty = Number(body['数量']) || 0;
+  const requestId = normalizeRequestId(body.request_id || body['请求ID'] || '');
+  const openid = String((identity && identity.openid) || '').trim();
 
   if (!company) throw new Error('请填写品牌/公司名称');
   if (!receiver) throw new Error('请填写收货人姓名');
@@ -3220,50 +3260,101 @@ async function createCustomerOrder(payload) {
     throw new Error('请填写需求概述');
   }
 
-  const orderNo = genCustomerOrderNo();
-  const fields = {
-    订单号: orderNo,
-    订单类型: type,
-    品牌公司: company,
-    收货人: receiver,
-    联系电话: phone,
-    收货地址: address,
-    用途: purpose,
-    产品名称: product,
-    数量: qty || 0,
-    单位: unit,
-    样品说明: sampleNote,
-    状态: ORDER_PENDING,
-    提交时间: nowISO(),
-    openid: String(payload.openid || ''),
-  };
-  // 服务销售经理：先确保字段存在再写入，字段不可用时不影响下单主流程
-  if (salesManager) {
+  const create = async () => {
+    if (requestId) {
+      const dup = await findOrderByRequestId(requestId);
+      if (dup) {
+        return { ok: true, 订单号: dup['订单号'], record_id: dup.record_id, duplicated: true, crmCreated: false };
+      }
+    }
+    const orderNo = genCustomerOrderNo();
+    const fields = {
+      订单号: orderNo,
+      订单类型: type,
+      品牌公司: company,
+      收货人: receiver,
+      联系电话: phone,
+      收货地址: address,
+      用途: purpose,
+      产品名称: product,
+      数量: qty || 0,
+      单位: unit,
+      样品说明: sampleNote,
+      状态: ORDER_PENDING,
+      提交时间: nowISO(),
+      openid,
+    };
+    // 扩展字段先确保存在；字段不可用时不影响下单主流程
     try {
       await ensureOrderExtraFields();
-      fields['服务销售经理'] = salesManager;
-    } catch (e) { console.error('ensure 服务销售经理 failed:', e.message); }
-  }
-  const rec = await lark.createRecord(TABLES.orders, fields);
-  const summary = type === '采购' ? `${product} ${qty}${unit}` : (sampleNote || product || '样品需求');
-  // 按岗位推送：索样订单通知「样品管理」，采购订单通知「待处理发货需求」负责人
-  await notifyUsersWithPerm(type === '样品' ? 'sample' : 'ship_apply', {
-    类型: '客户订单',
-    标题: `新${type}订单 ${orderNo}`,
-    内容: `${company} 提交${type}：${summary}，联系人 ${receiver} ${phone}，收货地址 ${String(address).slice(0, 80)}${salesManager ? `，服务销售经理 ${salesManager}` : ''}。请及时处理。`,
-    关联单号: orderNo,
-    关联记录ID: rec.record_id,
-  });
-  await audit('客户下单', 'customer_order', orderNo, `${type} ${company}`);
-  // 填写了「服务销售经理」的索样订单：自动进入客户档案并关联该销售（失败不影响下单主流程）
-  let crmCreated = false;
-  if (type === '样品' && salesManager) {
+      if (salesManager) fields['服务销售经理'] = salesManager;
+      if (requestId) fields['请求ID'] = requestId;
+    } catch (e) { console.error('ensure order extra fields failed:', e.message); }
+    const rec = await lark.createRecord(TABLES.orders, fields);
+    if (requestId) orderRequestCache.set(requestId, { 订单号: orderNo, record_id: rec.record_id });
+    const summary = type === '采购' ? `${product} ${qty}${unit}` : (sampleNote || product || '样品需求');
+    // 订单已落库：通知失败只能记录（通知状态=待补发），绝不能把成功创建说成提交失败
+    let notified = true;
     try {
-      const r = await autoCreateCrmFromSampleOrder(company, payload, orderNo);
-      crmCreated = !!r.created;
-    } catch (e) { console.error('auto crm from sample failed:', e.message); }
-  }
-  return { ok: true, 订单号: orderNo, record_id: rec.record_id, crmCreated };
+      await notifyUsersWithPerm(type === '样品' ? 'sample' : 'ship_apply', {
+        类型: '客户订单',
+        标题: `新${type}订单 ${orderNo}`,
+        内容: `${company} 提交${type}：${summary}，联系人 ${receiver} ${phone}，收货地址 ${String(address).slice(0, 80)}${salesManager ? `，服务销售经理 ${salesManager}` : ''}。请及时处理。`,
+        关联单号: orderNo,
+        关联记录ID: rec.record_id,
+      });
+    } catch (e) {
+      notified = false;
+      console.error(`order notify failed (${orderNo}):`, e.message);
+    }
+    try {
+      await lark.updateRecord(TABLES.orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
+    } catch (e) { console.error(`order notify status write failed (${orderNo}):`, e.message); }
+    await audit('客户下单', 'customer_order', orderNo, `${type} ${company}${notified ? '' : '（通知失败待补发）'}`);
+    // 填写了「服务销售经理」的索样订单：自动进入客户档案并关联该销售（失败不影响下单主流程）
+    let crmCreated = false;
+    if (type === '样品' && salesManager) {
+      try {
+        const r = await autoCreateCrmFromSampleOrder(company, body, orderNo);
+        crmCreated = !!r.created;
+      } catch (e) { console.error('auto crm from sample failed:', e.message); }
+    }
+    return {
+      ok: true,
+      订单号: orderNo,
+      record_id: rec.record_id,
+      crmCreated,
+      notified,
+      identity_bound: !!openid,
+    };
+  };
+
+  if (!requestId) return create();
+  const running = orderRequestPending.get(requestId);
+  if (running) return running;
+  const task = create().finally(() => { orderRequestPending.delete(requestId); });
+  orderRequestPending.set(requestId, task);
+  return task;
+}
+
+// 通知补发：订单创建成功但通知失败时，由后台手动补发（保留原始订单号，不重复建单）
+async function resendOrderNotification(actor, recordId) {
+  const rec = await lark.getRecord(TABLES.orders, recordId);
+  if (!rec) throw new Error('订单不存在');
+  const f = rec.fields || {};
+  const orderNo = String(f['订单号'] || '');
+  const isSample = String(f['订单类型'] || '') === '样品';
+  const summary = isSample ? (f['样品说明'] || f['产品名称'] || '样品需求') : `${f['产品名称'] || ''} ${f['数量'] || 0}${f['单位'] || ''}`;
+  await notifyUsersWithPerm(isSample ? 'sample' : 'ship_apply', {
+    类型: '客户订单',
+    标题: `新${isSample ? '样品' : '采购'}订单 ${orderNo}`,
+    内容: `${f['品牌公司'] || ''} 提交${isSample ? '样品' : '采购'}：${summary}，联系人 ${f['收货人'] || ''} ${f['联系电话'] || ''}，收货地址 ${String(f['收货地址'] || '').slice(0, 80)}。请及时处理。（补发通知）`,
+    关联单号: orderNo,
+    关联记录ID: recordId,
+  });
+  await lark.updateRecord(TABLES.orders, recordId, { 通知状态: '已补发' });
+  await audit(actor && actor.username, 'order_notify_resend', orderNo || recordId, '');
+  return { ok: true };
 }
 
 // 索样申请自动建档：填了「服务销售经理」的样品订单自动进入客户档案，并与该销售关联
@@ -3583,9 +3674,14 @@ async function cancelCustomerOrder(actor, recordId, note) {
 }
 
 // 预留：客户凭订单号 + 手机号查询进度
+// 两个条件都必须是完整编码与完整手机号（精确匹配），返回前做脱敏，不返回收货地址
 async function queryCustomerOrder(orderNo, phone) {
+  const no = normOrderCode(orderNo);
+  const p = String(phone == null ? '' : phone).trim();
+  if (!no || !p) return null;
   const rows = await lark.listRecords(TABLES.orders);
-  const rec = rows.find((r) => r.fields['订单号'] === orderNo && r.fields['联系电话'] === phone);
+  const rec = rows.find((r) => normOrderCode((r.fields || {})['订单号']) === no
+    && String((r.fields || {})['联系电话'] || '').trim() === p);
   if (!rec) return null;
   const f = rec.fields;
   const out = {
@@ -3595,8 +3691,7 @@ async function queryCustomerOrder(orderNo, phone) {
     产品名称: f['产品名称'],
     数量: f['数量'],
     单位: f['单位'],
-    收货人: f['收货人'],
-    收货地址: f['收货地址'],
+    收货人: maskCustomerName(f['收货人']),
     提交时间: f['提交时间'],
     发货单号: f['发货单号'] || '',
   };
@@ -3617,43 +3712,124 @@ async function queryCustomerOrder(orderNo, phone) {
   return out;
 }
 
-// 客户自助查询：凭订单号或手机号查询订单与物流进度
-// 只按订单号/手机号匹配，不返回详细收货地址；收货人做脱敏，避免凭订单号拿到完整客户资料
+// 客户自助查询（T1-P1 P0-1：修复订单枚举）
+// 口径：
+// 1) 只认「完整订单编码」精确匹配（KH/FH + 时间戳），不再用 includes() 做任意子串匹配，
+//    输入 KH、FH、日期片段等公共前缀一律查不到订单
+// 2) 尾号查询（≥4 位）只在同时提供下单手机号、或已验证的小程序登录身份时允许，
+//    且只在「本人订单」范围内做后缀匹配，绝不会匹配到其他客户的记录
+// 3) 发货表里的 FH 发样单号同样必须带身份校验（收货信息命中手机号，或该单由本人提交）
+// 4) 结果不含收货地址与完整联系电话，收货人一律脱敏
+// 5) 查不到统一返回空结果，不暴露订单是否存在；异常查询写入内存记录 + 审计（限频）
 function maskCustomerName(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return '';
   if (s.length <= 1) return s;
   return `${s[0]}${'*'.repeat(Math.min(3, s.length - 1))}`;
 }
+// 异常查询记录的输入一律脱敏，避免日志里再落一份手机号/单号原文
+function maskQueryInput(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (/^1[3-9]\d{9}$/.test(s)) return `${s.slice(0, 3)}****${s.slice(-4)}`;
+  if (s.length <= 6) return `${s.slice(0, 1)}***`;
+  return `${s.slice(0, 3)}***${s.slice(-2)}(${s.length})`;
+}
+function normOrderCode(v) {
+  return String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase();
+}
 const CUSTOMER_QUERY_LIMIT = 20;
+// 编码片段最小长度：低于这个长度视为无效输入（KH / FH / 日期片段都被挡住）
+const ORDER_CODE_TAIL_MIN = 4;
+const ABNORMAL_QUERY_KEEP = 200;
+const abnormalQueries = [];
+let abnormalAuditAt = 0;
+function listAbnormalQueries() { return abnormalQueries.slice(); }
+function recordAbnormalQuery(info) {
+  const i = info || {};
+  const entry = {
+    时间: nowISO(),
+    类型: String(i.kind || 'unknown').slice(0, 40),
+    来源: String(i.source || '').slice(0, 30),
+    IP: String(i.ip || '').slice(0, 64),
+    输入: maskQueryInput(i.input),
+  };
+  abnormalQueries.push(entry);
+  if (abnormalQueries.length > ABNORMAL_QUERY_KEEP) {
+    abnormalQueries.splice(0, abnormalQueries.length - ABNORMAL_QUERY_KEEP);
+  }
+  console.warn(`[query-abnormal] ${entry.类型} ${entry.来源} ${entry.IP} ${entry.输入}`);
+  // 落审计表：最多每 10 秒一条，避免被刷查询放大写入；只读环境由 lark 层拦截
+  if (Date.now() - abnormalAuditAt < 10000) return;
+  abnormalAuditAt = Date.now();
+  Promise.resolve()
+    .then(() => audit('public_query', 'abnormal_query', entry.类型, `${entry.来源} ${entry.IP} ${entry.输入}`))
+    .catch(() => {});
+}
 async function queryCustomerOrders(opts) {
   const o = opts || {};
   const p = String(o.phone == null ? '' : o.phone).trim();
-  const no = String(o.orderNo == null ? '' : o.orderNo).trim();
-  // openid 只由小程序 wx.login 换取，用于「我的记录」自动列出，不可枚举
+  const q = normOrderCode(o.orderNo);
+  // openid 只允许由后端从签名 Token 中取出后传入，客户端直接提交的 openid 不算身份
   const oid = String(o.openid == null ? '' : o.openid).trim();
-  if (!p && !no && !oid) throw new Error('请输入订单号或下单手机号');
-  if (p && !/^1[3-9]\d{9}$/.test(p)) throw new Error('请输入正确的 11 位手机号');
+  const ip = String(o.ip || '');
+  const source = String(o.source || '');
+  if (!p && !q && !oid) throw new Error('请输入订单号或下单手机号');
+  if (p && !/^1[3-9]\d{9}$/.test(p)) {
+    recordAbnormalQuery({ kind: 'invalid_phone', input: p, ip, source });
+    throw new Error('请输入正确的 11 位手机号');
+  }
+  if (q && q.length < ORDER_CODE_TAIL_MIN) {
+    recordAbnormalQuery({ kind: 'short_code', input: q, ip, source });
+    throw new Error('请输入完整订单编码，或同时填写下单手机号');
+  }
   const rows = await lark.listRecords(TABLES.orders);
+  // 身份过滤：手机号 / 已验证 openid 都是「本人范围」，后续任何匹配都不会越界
   let base = rows;
   if (oid) base = base.filter((r) => String((r.fields || {})['openid'] || '').trim() === oid);
   if (p) base = base.filter((r) => String((r.fields || {})['联系电话'] || '').trim() === p);
+  const hasIdentity = !!(p || oid);
   let mine = base;
-  if (no) {
-    const q = no.replace(/\s+/g, '').toUpperCase();
-    const eq = (v) => String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase();
-    // 系统生成的编码都认：订单号、发货单号
+  if (q) {
+    const eq = (v) => normOrderCode(v);
+    // 完整编码：只在本人范围内做精确匹配（订单号 / 发货单号）
     mine = base.filter((r) => {
       const f = r.fields || {};
-      return eq(f['订单号']).includes(q) || eq(f['发货单号']).includes(q);
+      return eq(f['订单号']) === q || eq(f['发货单号']) === q;
     });
+    // 尾号：必须带身份（手机号或已验证登录），且只在本人范围内后缀匹配
+    if (!mine.length && hasIdentity) {
+      mine = base.filter((r) => {
+        const f = r.fields || {};
+        const on = eq(f['订单号']);
+        const sn = eq(f['发货单号']);
+        return (on && on.endsWith(q)) || (sn && sn.endsWith(q));
+      });
+    }
     if (!mine.length) {
-      // 后台「发样历史 / 已发货订单」展示的是发货申请单号（系统独立生成的 FH 编码），与订单号不同
-      // 这里直接按申请单号把该条发样记录返回，客户拿到哪个编码都能查
+      // 后台「发样历史 / 已发货订单」展示的是发货申请单号（FH 编码），与订单号不同。
+      // 这条直查分支同样要求身份校验：手机号命中收货信息，或该单由本人小程序提交
       try {
         const ships = await lark.listRecords(TABLES.shipping);
-        let hits = ships.filter((s) => eq((s.fields || {})['申请单号']).includes(q));
-        if (p) hits = hits.filter((s) => String((s.fields || {})['收货信息'] || '').includes(p));
+        const eqNo = (v) => normOrderCode(v);
+        let hits = ships.filter((s) => eqNo((s.fields || {})['申请单号']) === q);
+        if (!hits.length && hasIdentity) {
+          hits = ships.filter((s) => {
+            const sn = eqNo((s.fields || {})['申请单号']);
+            return sn && sn.endsWith(q);
+          });
+        }
+        const rawHits = hits.length;
+        const mineShipNos = oid
+          ? new Set(rows.filter((r) => String((r.fields || {})['openid'] || '').trim() === oid)
+            .map((r) => String((r.fields || {})['发货单号'] || '').trim()).filter(Boolean))
+          : new Set();
+        hits = hits.filter((s) => {
+          const f = s.fields || {};
+          if (p && String(f['收货信息'] || '').includes(p)) return true;
+          if (oid && mineShipNos.has(String(f['申请单号'] || '').trim())) return true;
+          return false;
+        });
         if (hits.length) {
           const list = hits.map((s) => {
             const f = s.fields || {};
@@ -3678,10 +3854,20 @@ async function queryCustomerOrders(opts) {
           }).sort((a, b) => String(b.提交时间).localeCompare(String(a.提交时间)));
           return { orders: list.slice(0, CUSTOMER_QUERY_LIMIT), count: list.length };
         }
-      } catch (e) { /* 发货表读取失败按未找到处理 */ }
+        if (rawHits && !hasIdentity) {
+          recordAbnormalQuery({ kind: 'identity_required', input: q, ip, source });
+          throw new Error('该编码需要同时填写下单手机号才能查询');
+        }
+      } catch (e) {
+        if (/需要同时填写下单手机号/.test(e.message)) throw e;
+        // 发货表读取失败按未找到处理
+      }
     }
   }
-  if (!mine.length) return { orders: [], count: 0 };
+  if (!mine.length) {
+    recordAbnormalQuery({ kind: 'not_found', input: q || p, ip, source });
+    return { orders: [], count: 0 };
+  }
   const shipNos = new Set(mine.map((r) => String(r.fields['发货单号'] || '').trim()).filter(Boolean));
   const byNo = new Map();
   if (shipNos.size) {
@@ -3736,6 +3922,8 @@ const SHOP_ORDER_FIELDS = [
   ['订单号', 1], ['客户编号', 1], ['公司名称', 1], ['联系人', 1], ['联系电话', 1], ['收货地址', 1],
   ['商品摘要', 1], ['商品总额', 2], ['状态', 1], ['备注', 1], ['付款水单', 1], ['水单文件名', 1],
   ['付款时间', 1], ['发货单号', 1], ['创建时间', 1], ['更新时间', 1],
+  // 幂等键与通知状态：同 request_id 重复提交返回原订单；通知失败不影响已创建订单
+  ['请求ID', 1], ['通知状态', 1],
 ];
 const SHOP_ITEM_FIELDS = [['订单号', 1], ['商品编号', 1], ['商品名称', 1], ['规格', 1], ['数量', 2], ['单位', 1], ['单价', 2], ['小计', 2]];
 
@@ -3785,6 +3973,22 @@ function ensureShopTable(key) {
 }
 async function ensureShopTables() {
   await Promise.all(Object.keys(SHOP_TABLE_META).map((k) => ensureShopTable(k)));
+}
+// 商城订单扩展字段（请求ID / 通知状态）：老表首次下单时自动补齐，失败不影响下单主流程
+let shopOrderExtraPromise = null;
+function ensureShopOrderExtraFields() {
+  if (!TABLES.shop_orders) return Promise.resolve();
+  if (!shopOrderExtraPromise) {
+    shopOrderExtraPromise = (async () => {
+      const existing = new Set(await lark.listFields(TABLES.shop_orders));
+      if (!existing.has('请求ID')) await lark.createField(TABLES.shop_orders, '请求ID', 1);
+      if (!existing.has('通知状态')) await lark.createField(TABLES.shop_orders, '通知状态', 1);
+    })().catch((e) => {
+      shopOrderExtraPromise = null;
+      throw e;
+    });
+  }
+  return shopOrderExtraPromise;
 }
 
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
@@ -4116,6 +4320,20 @@ async function readShopProof(orderId, customerCode) {
   const buf = await lark.downloadMedia(info.token);
   return { name: info.name, buf };
 }
+// 商城订单幂等：同 request_id 重复提交返回原订单号（与客户订单同一套规则）
+const shopRequestCache = new Map();
+const shopRequestPending = new Map();
+async function findShopOrderByRequestId(requestId) {
+  if (!requestId || !TABLES.shop_orders) return null;
+  const cached = shopRequestCache.get(requestId);
+  if (cached) return cached;
+  const rows = await lark.listRecords(TABLES.shop_orders);
+  const rec = rows.find((r) => String((r.fields || {})['请求ID'] || '').trim() === requestId);
+  if (!rec) return null;
+  const hit = { 订单号: String(rec.fields['订单号'] || ''), record_id: rec.record_id, 金额: Number(rec.fields['商品总额']) || 0 };
+  shopRequestCache.set(requestId, hit);
+  return hit;
+}
 async function createShopOrder(customer, payload) {
   await ensureShopTables();
   if (String(customer.status || '') !== SHOP_CUSTOMER_OK) throw new Error('账号尚未通过审核，暂不能下单');
@@ -4123,64 +4341,93 @@ async function createShopOrder(customer, payload) {
   const phone = String(payload['联系电话'] || '').trim();
   const address = String(payload['收货地址'] || '').trim();
   const note = String(payload['备注'] || '').trim();
+  const requestId = normalizeRequestId(payload.request_id || payload['请求ID'] || '');
   if (!receiver) throw new Error('请填写收货人');
   if (!/^1[3-9]\d{9}$/.test(phone)) throw new Error('请填写正确的 11 位手机号码');
   if (address.length < 5) throw new Error('请填写完整的收货地址');
   const items = Array.isArray(payload.items) ? payload.items : [];
   if (!items.length) throw new Error('购物车是空的，请先选择商品');
 
-  const catalog = await loadShopCatalog();
-  const level = String(customer.level || '');
-  const lines = [];
-  for (const it of items) {
-    const p = catalog.find((x) => x.id === String(it.id || '') || (it.code && x.code === String(it.code)));
-    if (!p || p.status === '下架') throw new Error('商品已下架或不存在，请刷新后重试');
-    const qty = Math.floor(Number(it.qty) || 0);
-    if (qty <= 0) throw new Error(`「${p.name}」数量不正确`);
-    if (qty < p.minQty) throw new Error(`「${p.name}」起订量为 ${p.minQty}${p.unit}`);
-    const tier = shopTierPrice(p.tiers, qty, level);
-    if (!tier || !(tier.price > 0)) throw new Error(`「${p.name}」暂未开放价格，请联系业务经理`);
-    lines.push({
-      订单号: '',
-      商品编号: p.code,
-      商品名称: p.name,
-      规格: p.spec,
-      数量: qty,
-      单位: p.unit,
-      单价: tier.price,
-      小计: round2(tier.price * qty),
-    });
-  }
-  const total = round2(lines.reduce((s, l) => s + l.小计, 0));
-  const orderNo = genShopOrderNo();
-  const summary = lines.map((l) => `${l.商品名称}×${l.数量}${l.单位}`).join('；');
-  const rec = await lark.createRecord(TABLES.shop_orders, {
-    订单号: orderNo,
-    客户编号: String(customer.code || ''),
-    公司名称: String(customer.company || ''),
-    联系人: receiver,
-    联系电话: phone,
-    收货地址: address,
-    商品摘要: summary,
-    商品总额: total,
-    状态: SHOP_UNPAID,
-    备注: note,
-    创建时间: nowISO(),
-    更新时间: nowISO(),
-  });
-  // 订单、明细、通知、日志互不依赖：并行写入，避免串行等待把下单拖到十几秒
-  await Promise.all([
-    lark.batchCreate(TABLES.shop_items, lines.map((l) => ({ ...l, 订单号: orderNo }))),
-    notifyUsersWithPerm('shop', {
-      类型: '商城订单',
-      标题: `新商城订单 ${orderNo}`,
-      内容: `${customer.company || ''} 下单：${summary}，合计 ¥${total}，联系人 ${receiver} ${phone}。`,
-      关联单号: orderNo,
-      关联记录ID: rec.record_id,
-    }),
-    audit('shop_customer', 'shop_order', orderNo, `${customer.company || ''} ¥${total}`),
-  ]);
-  return { ok: true, id: rec.record_id, 订单号: orderNo, 金额: total };
+  const create = async () => {
+    if (requestId) {
+      const dup = await findShopOrderByRequestId(requestId);
+      if (dup) {
+        return { ok: true, id: dup.record_id, 订单号: dup['订单号'], 金额: dup.金额, duplicated: true };
+      }
+    }
+    const catalog = await loadShopCatalog();
+    const level = String(customer.level || '');
+    const lines = [];
+    for (const it of items) {
+      const p = catalog.find((x) => x.id === String(it.id || '') || (it.code && x.code === String(it.code)));
+      if (!p || p.status === '下架') throw new Error('商品已下架或不存在，请刷新后重试');
+      const qty = Math.floor(Number(it.qty) || 0);
+      if (qty <= 0) throw new Error(`「${p.name}」数量不正确`);
+      if (qty < p.minQty) throw new Error(`「${p.name}」起订量为 ${p.minQty}${p.unit}`);
+      const tier = shopTierPrice(p.tiers, qty, level);
+      if (!tier || !(tier.price > 0)) throw new Error(`「${p.name}」暂未开放价格，请联系业务经理`);
+      lines.push({
+        订单号: '',
+        商品编号: p.code,
+        商品名称: p.name,
+        规格: p.spec,
+        数量: qty,
+        单位: p.unit,
+        单价: tier.price,
+        小计: round2(tier.price * qty),
+      });
+    }
+    const total = round2(lines.reduce((s, l) => s + l.小计, 0));
+    const orderNo = genShopOrderNo();
+    const summary = lines.map((l) => `${l.商品名称}×${l.数量}${l.单位}`).join('；');
+    try { await ensureShopOrderExtraFields(); } catch (e) { console.error('ensure shop order extra fields failed:', e.message); }
+    const fields = {
+      订单号: orderNo,
+      客户编号: String(customer.code || ''),
+      公司名称: String(customer.company || ''),
+      联系人: receiver,
+      联系电话: phone,
+      收货地址: address,
+      商品摘要: summary,
+      商品总额: total,
+      状态: SHOP_UNPAID,
+      备注: note,
+      创建时间: nowISO(),
+      更新时间: nowISO(),
+    };
+    if (requestId) fields['请求ID'] = requestId;
+    const rec = await lark.createRecord(TABLES.shop_orders, fields);
+    if (requestId) shopRequestCache.set(requestId, { 订单号: orderNo, record_id: rec.record_id, 金额: total });
+    // 明细必须写入（缺行就是错账）；通知与日志失败不能反过来说「下单失败」
+    await lark.batchCreate(TABLES.shop_items, lines.map((l) => ({ ...l, 订单号: orderNo })));
+    let notified = true;
+    try {
+      await notifyUsersWithPerm('shop', {
+        类型: '商城订单',
+        标题: `新商城订单 ${orderNo}`,
+        内容: `${customer.company || ''} 下单：${summary}，合计 ¥${total}，联系人 ${receiver} ${phone}。`,
+        关联单号: orderNo,
+        关联记录ID: rec.record_id,
+      });
+    } catch (e) {
+      notified = false;
+      console.error(`shop order notify failed (${orderNo}):`, e.message);
+    }
+    try {
+      await lark.updateRecord(TABLES.shop_orders, rec.record_id, { 通知状态: notified ? '已通知' : '待补发' });
+    } catch (e) { console.error(`shop order notify status write failed (${orderNo}):`, e.message); }
+    try {
+      await audit('shop_customer', 'shop_order', orderNo, `${customer.company || ''} ¥${total}${notified ? '' : '（通知失败待补发）'}`);
+    } catch (e) { console.error('shop order audit failed:', e.message); }
+    return { ok: true, id: rec.record_id, 订单号: orderNo, 金额: total, notified };
+  };
+
+  if (!requestId) return create();
+  const running = shopRequestPending.get(requestId);
+  if (running) return running;
+  const task = create().finally(() => { shopRequestPending.delete(requestId); });
+  shopRequestPending.set(requestId, task);
+  return task;
 }
 // 客户上传付款水单（原始文件字节流）
 async function uploadShopProof(customerCode, orderId, fileName, buf, contentType) {
@@ -5672,6 +5919,7 @@ module.exports = {
   getSalesSummary,
   getCustomerShipments,
   createCustomerOrder,
+  resendOrderNotification,
   listCustomerOrders,
   confirmCustomerOrder,
   completeCustomerOrder,
@@ -5680,6 +5928,8 @@ module.exports = {
   queryCustomerOrdersByPhone,
   queryCustomerOrders,
   maskCustomerName,
+  recordAbnormalQuery,
+  listAbnormalQueries,
   // 官网产品中心
   websiteProductFields,
   websiteSeriesFields,

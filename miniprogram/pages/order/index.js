@@ -96,7 +96,10 @@ Page({
     this.setData({ submitting: true, err: '' });
     try {
       const app = getApp();
-      const openid = app ? (await app.ensureLogin()) || '' : '';
+      // 静默登录换取后端签发的短期 Token（订单归属只由后端从 Token 读取，客户端不传 openid）
+      if (app) await app.ensureLogin();
+      // 幂等键：同一次提交的重试沿用同一个 id，避免网络抖动导致重复建单
+      if (!this._requestId) this._requestId = api.newRequestId();
       const res = await api.submitOrder({
         订单类型: '样品',
         品牌公司: f.company.trim(),
@@ -109,10 +112,11 @@ Page({
         单位: f.unit.trim(),
         样品说明: f.note.trim(),
         服务销售经理: f.manager.trim(),
-        openid,
+        request_id: this._requestId,
         captcha_id: this.data.captchaId,
         captcha_code: this.data.captchaCode.trim(),
       });
+      this._requestId = '';
       this.setData({
         submitting: false,
         done: true,
@@ -133,6 +137,8 @@ Page({
   },
 
   again() {
+    // 新的一次下单用新的幂等键，避免沿用上次的 id 直接返回旧订单
+    this._requestId = '';
     this.setData({
       done: false,
       orderNo: '',

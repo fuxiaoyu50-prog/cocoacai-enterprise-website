@@ -1,17 +1,18 @@
 (function () {
   'use strict';
 
-  var state = { captchaId: '' };
+  var state = { captchaId: '', requestId: '' };
   var PROFILE_KEY = 'cocoacai_customer_profile';
-  var OPENID_KEY = 'cocoacai_openid';
+  // 后端签发的消费者 Token（openid 只在 Token 内，页面不再保存/提交 openid）
+  var TOKEN_KEY = 'cocoacai_consumer_token';
 
   function isWeChat() { return /MicroMessenger/i.test(navigator.userAgent); }
 
-  function getOpenid() {
-    try { return localStorage.getItem(OPENID_KEY) || ''; } catch (e) { return ''; }
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
   }
 
-  // 微信回调带 code：换取 openid 并清理地址栏，避免重复授权
+  // 微信回调带 code：换取短期 Token 并清理地址栏，避免重复授权
   function handleWxCallback() {
     var params = new URLSearchParams(location.search);
     var code = params.get('code');
@@ -23,8 +24,8 @@
     fetch('/api/public/wx/openid?code=' + encodeURIComponent(code))
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d && d.openid) {
-          try { localStorage.setItem(OPENID_KEY, d.openid); } catch (e) { /* ignore */ }
+        if (d && d.token) {
+          try { localStorage.setItem(TOKEN_KEY, d.token); } catch (e) { /* ignore */ }
         }
       })
       .catch(function () { /* 授权失败不阻断下单 */ });
@@ -33,7 +34,7 @@
 
   // 微信内首次进入：静默授权（snsapi_base，用户无感）
   function ensureOpenid() {
-    if (!isWeChat() || getOpenid()) return;
+    if (!isWeChat() || getToken()) return;
     if (handleWxCallback()) return;
     fetch('/api/public/wx/config')
       .then(function (r) { return r.json(); })
@@ -150,6 +151,10 @@
     showErr('');
     var note = $('sample-note').value.trim();
     if (!note) { showErr('请填写需求概述'); return; }
+    // 幂等键：同一次提交的重试沿用同一个 id（网络失败重试不会重复建单），成功后重置
+    if (!state.requestId) {
+      state.requestId = 'web-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    }
     var body = {
       '订单类型': '样品',
       '样品说明': note,
@@ -159,18 +164,21 @@
       '收货人': $('receiver').value.trim(),
       '联系电话': $('phone').value.trim(),
       '收货地址': $('address').value.trim(),
+      request_id: state.requestId,
       captcha_id: state.captchaId,
-      captcha_code: $('cap-code').value.trim(),
-      openid: getOpenid()
+      captcha_code: $('cap-code').value.trim()
     };
 
     var btn = $('submit-btn');
     btn.disabled = true;
     btn.textContent = '提交中…';
 
+    var headers = { 'Content-Type': 'application/json' };
+    // 身份只由后端签发的 Token 决定，不在请求体里传 openid
+    if (getToken()) headers.Authorization = 'Bearer ' + getToken();
     fetch('/api/public/order', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify(body)
     })
       .then(function (r) {
@@ -186,6 +194,7 @@
           return;
         }
         $('done-no').textContent = res.data['订单号'] || '';
+        state.requestId = '';
         // 提交成功后，查询入口自动带上本次手机号，客户回来查询时不用再记订单号
         var more = document.querySelector('#done .link-more');
         if (more) more.href = 'order-status.html?phone=' + encodeURIComponent($('phone').value.trim());
@@ -202,6 +211,7 @@
   });
 
   $('again').addEventListener('click', function () {
+    state.requestId = '';
     $('order-form').reset();
     doneView.classList.add('hidden');
     formWrap.classList.remove('hidden');

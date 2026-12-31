@@ -111,6 +111,13 @@ function tokenUsername(req) {  const auth = req.headers.authorization || '';
   const payload = verifyJWT(m[1], JWT_SECRET);
   return payload ? payload.username : null;
 }
+// ---------- 消费者身份（小程序 / 公众号） ----------
+// 微信登录 code 只能由后端兑换 openid；兑换成功后签发短期签名 Token，
+// 后续「我的记录」「下单」一律用 Token 鉴权，后端不再信任客户端直接提交的 openid。
+const { CONSUMER_TTL, signConsumerToken, readConsumerOpenid } = require('./consumer-token');
+function consumerOpenid(req) {
+  return readConsumerOpenid(req && req.headers && req.headers.authorization, JWT_SECRET);
+}
 // 实时读取用户最新权限（勾选后即时生效）
 async function getAuth(req) {
   const username = tokenUsername(req);
@@ -395,20 +402,35 @@ route('POST', '/api/public/order', h(async (req, res) => {
   if (!captcha.verify(body.captcha_id, body.captcha_code)) {
     return send(res, 400, { error: '验证码不正确或已过期，请重新输入' });
   }
-  send(res, 200, await data.createCustomerOrder(body));
+  // 下单身份只认后端签发的消费者 Token；请求体里的 openid 一律忽略
+  if (body.openid) {
+    data.recordAbnormalQuery({ kind: 'client_openid_ignored', source: 'public/order', ip: clientIp(req), input: body.openid });
+  }
+  send(res, 200, await data.createCustomerOrder(body, { openid: consumerOpenid(req) }));
 }));
 
-// 客户自助查询：凭手机号列出本人的索样/采购订单与物流进度（免登录，按 IP 限流防枚举）
+// 客户自助查询：只接受「完整订单编码」或「下单手机号」，或用后端签发的消费者 Token 自动列本人记录
+// 免登录，按 IP 限流防枚举；异常查询写入记录，失败统一返回空结果不暴露订单是否存在
 route('GET', '/api/public/my-orders', h(async (req, res) => {
   if (!(await publicLimiter.hit(`myorders:${clientIp(req)}`, 20, 60000)).allowed) {
     return send(res, 429, { error: '查询过于频繁，请稍后再试' });
   }
   const u = new URL(req.url, 'http://localhost');
-  // 订单号或手机号任填其一即可查询（两者都填则取交集）；小程序带 openid 时自动列「我的记录」
+  const openid = consumerOpenid(req);
+  // 带了 Token 但校验不通过（被篡改或已过期）：明确要求重新登录，不降级成匿名查询
+  if (!openid && /^Bearer\s+\S/i.test(String(req.headers.authorization || ''))) {
+    return send(res, 401, { error: '登录状态已失效，请重新进入页面后再查询' });
+  }
+  // 旧客户端仍在 URL 上直接传 openid：不再作为身份，记录异常查询
+  if (!openid && String(u.searchParams.get('openid') || '').trim()) {
+    data.recordAbnormalQuery({ kind: 'client_openid_ignored', source: 'public/my-orders', ip: clientIp(req), input: u.searchParams.get('openid') });
+  }
   send(res, 200, await data.queryCustomerOrders({
     phone: u.searchParams.get('phone') || '',
     orderNo: u.searchParams.get('no') || u.searchParams.get('orderNo') || '',
-    openid: u.searchParams.get('openid') || '',
+    openid,
+    ip: clientIp(req),
+    source: 'public/my-orders',
   }));
 }));
 
@@ -447,6 +469,13 @@ route('POST', '/api/orders/:id/cancel', h(async (req, res, id) => {
   if (!user) return;
   const body = await readBody(req);
   send(res, 200, await data.cancelCustomerOrder(user, id, body['备注'] || body.note || ''));
+}));
+
+// 通知补发：订单已创建但通知失败（通知状态=待补发）时手工补发，不会重复建单
+route('POST', '/api/orders/:id/resend-notify', h(async (req, res, id) => {
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'ship_apply', 'sample']);
+  if (!user) return;
+  send(res, 200, await data.resendOrderNotification(user, id));
 }));
 
 // ---------- 氧芙商城（前台 H5：客户手机号登录） ----------
@@ -981,7 +1010,7 @@ route('GET', '/api/public/wx/openid', h(async (req, res) => {
   const r = await fetch(url);
   const d = await r.json();
   if (!d.openid) return send(res, 400, { error: d.errmsg || '微信授权失败' });
-  send(res, 200, { openid: d.openid });
+  send(res, 200, { token: signConsumerToken(d.openid), expires_in: CONSUMER_TTL });
 }));
 
 // ---------- 微信小程序登录：wx.login 的 code 换 openid（只用于「我的记录」，不返回 session_key） ----------
@@ -1000,7 +1029,8 @@ route('POST', '/api/public/wx/mini-session', h(async (req, res) => {
   const r = await fetch(url);
   const d = await r.json();
   if (!d.openid) return send(res, 400, { error: d.errmsg || '微信登录失败' });
-  send(res, 200, { enabled: true, openid: d.openid, unionid: d.unionid || '' });
+  // 只回短期签名 Token：openid 留在 Token 里由后端校验，不再作为客户端可直接提交的身份
+  send(res, 200, { enabled: true, token: signConsumerToken(d.openid), expires_in: CONSUMER_TTL });
 }));
 
 // ---------- 公开注册（登录页自助注册，提交后待审批） ----------

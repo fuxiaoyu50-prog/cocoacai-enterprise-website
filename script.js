@@ -74,7 +74,7 @@ const I18N = {
     'track.errEmpty': '请输入订单号或下单手机号',
     'track.errPhone': '请输入正确的 11 位手机号',
     'track.empty': '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。',
-    'track.emptyNo': '没有查到这个编码，请核对后重试。索样提交成功页的订单号、后台给你的发样/发货单号都可以查。',
+    'track.emptyNo': '没有查到这个编码，请核对后重试。完整订单号可直接查；只记得尾号时请同时填写下单手机号。',
     'track.count': '共 {n} 个订单',
     'track.f.type': '订单类型',
     'track.f.need': '样品需求',
@@ -281,7 +281,7 @@ const I18N = {
     'track.errEmpty': 'Please enter an order number or phone number',
     'track.errPhone': 'Please enter a valid 11-digit mobile number',
     'track.empty': 'No orders found for this number. Please check the number used when submitting.',
-    'track.emptyNo': 'No order matches this code. Use the order no. shown after submission, or the sample / shipment no. from our team.',
+    'track.emptyNo': 'No order matches this code. The full order no. works on its own; for a tail number, enter the ordering phone number as well.',
     'track.count': '{n} order(s)',
     'track.f.type': 'Type',
     'track.f.need': 'Sample',
@@ -932,11 +932,22 @@ document.addEventListener('DOMContentLoaded', init);
 
 /* ---------------- 弹窗：索样申请 / 样品进度查询（当前页弹出，不跳转） ---------------- */
 const SAMPLE_PROFILE_KEY = 'cocoacai_customer_profile';
-const SAMPLE_OPENID_KEY = 'cocoacai_openid';
+// 后端签发的消费者 Token（openid 只在 Token 内，页面不再自己存/传 openid）
+const SAMPLE_TOKEN_KEY = 'cocoacai_consumer_token';
+function sampleConsumerToken() {
+  try { return localStorage.getItem(SAMPLE_TOKEN_KEY) || ''; } catch (ex) { return ''; }
+}
 // 「已完成」是发货申请单（发样历史）里的完成状态，对客户口径与「已发货」一致
 const ORDER_STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已完成': 'st-done', '已取消': 'st-cancel' };
 const ORDER_STATE_KEY = { '待处理': 'pending', '已确认': 'ok', '已发货': 'done', '已完成': 'done', '已取消': 'cancel' };
 let sampleCaptchaId = '';
+// 幂等键：同一次提交的重试沿用同一个 id（网络失败重试不会重复建单），提交成功后重置
+let sampleReqId = '';
+function sampleRequestId() {
+  if (!sampleReqId) sampleReqId = 'web-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  return sampleReqId;
+}
+function resetSampleRequestId() { sampleReqId = ''; }
 
 function tOf(key, fallback) {
   const dict = I18N[currentLang] || I18N.zh;
@@ -1034,21 +1045,25 @@ async function submitSample(e) {
     '收货人': $id('s-receiver').value.trim(),
     '联系电话': $id('s-phone').value.trim(),
     '收货地址': $id('s-address').value.trim(),
+    request_id: sampleRequestId(),
     captcha_id: sampleCaptchaId,
     captcha_code: $id('s-captcha').value.trim(),
-    openid: (() => { try { return localStorage.getItem(SAMPLE_OPENID_KEY) || ''; } catch (ex) { return ''; } })(),
   };
 
   btn.disabled = true;
   btn.textContent = tOf('sample.submitting');
   try {
+    const token = sampleConsumerToken();
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
     const r = await fetch('/api/public/order', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || tOf('sample.errFail'));
+    resetSampleRequestId();
     $id('sample-no').textContent = d['订单号'] || '';
     saveSampleProfile();
     $id('sample-form').classList.add('hidden');

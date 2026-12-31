@@ -52,8 +52,8 @@ Page({
   onLoad(query) {
     if (query && query.no) this.setData({ no: decodeURIComponent(query.no) });
     const app = getApp();
-    (app ? app.ensureLogin() : Promise.resolve('')).then((openid) => {
-      if (openid) this.query({ openid });
+    (app ? app.ensureLogin() : Promise.resolve('')).then((token) => {
+      if (token) this.query({});
       else if (query && query.no) this.query({ no: this.data.no });
     });
   },
@@ -72,9 +72,9 @@ Page({
     this.setData({ err: '' });
     if (!no && !phone) {
       const app = getApp();
-      (app ? app.ensureLogin() : Promise.resolve('')).then((openid) => {
-        if (openid) this.query({ openid });
-        else this.setData({ err: '请输入系统编码或下单手机号' });
+      (app ? app.ensureLogin() : Promise.resolve('')).then((token) => {
+        if (token) this.query({});
+        else this.setData({ err: '请填写完整订单编码与下单手机号' });
       });
       return;
     }

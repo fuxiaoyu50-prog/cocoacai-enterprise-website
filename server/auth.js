@@ -60,7 +60,15 @@ function verifyJWT(token, secret) {
   } catch (_) {
     return null;
   }
-  if (!crypto.timingSafeEqual(expected, sig)) return null;
+  // 长度不一致时 timingSafeEqual 会直接抛错（格式错误的 Token 属于常见输入，必须按校验失败处理）
+  if (sig.length !== expected.length) return null;
+  let ok = false;
+  try {
+    ok = crypto.timingSafeEqual(expected, sig);
+  } catch (_) {
+    return null;
+  }
+  if (!ok) return null;
   let payload;
   try {
     payload = JSON.parse(b64urlDecode(p).toString('utf8'));
