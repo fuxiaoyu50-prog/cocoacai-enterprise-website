@@ -149,6 +149,42 @@ function auditDetail(fields) {
   return JSON.stringify(out);
 }
 
+// 表结构字段裁剪：飞书对「写入不存在的字段」会整批拒绝（1254005 Failed to parse the request），
+// 一个被删掉/改名的列就能让整张出库表提交不了，因此写入前按真实表结构裁剪并记录跳过的字段。
+const fieldSetCache = new Map();
+const FIELD_SET_TTL = 60 * 1000;
+async function existingFields(key) {
+  const tableId = TABLES[key];
+  if (!tableId) return null;
+  const hit = fieldSetCache.get(key);
+  if (hit && Date.now() - hit.at < FIELD_SET_TTL) return hit.set;
+  const set = new Set(await lark.listFields(tableId));
+  fieldSetCache.set(key, { at: Date.now(), set });
+  return set;
+}
+function invalidateFieldSet(key) { fieldSetCache.delete(key); }
+async function writableRows(key, rows) {
+  let names = null;
+  try {
+    names = await existingFields(key);
+  } catch (e) {
+    console.error(`[write] 读取 ${key} 字段失败，跳过裁剪：`, e.message);
+    return rows;
+  }
+  if (!names || !names.size) return rows;
+  const dropped = new Set();
+  const out = rows.map((f) => {
+    const o = {};
+    for (const [k, v] of Object.entries(f || {})) {
+      if (names.has(k)) o[k] = v;
+      else dropped.add(k);
+    }
+    return o;
+  });
+  if (dropped.size) console.warn(`[write] ${key} 跳过表中不存在的字段：${Array.from(dropped).join('、')}`);
+  return out;
+}
+
 function stripHash(rows, key) {
   return rows.map((r) => {
     const fields = { ...r.fields };
@@ -194,7 +230,7 @@ async function createRow(key, fields, actor) {
   if (OUTBOUND_KEYS.includes(key) && fields && fields['生产单号']) await ensureOutboundOrderField(key);
   await ensureStorageExtraFields(key);
   if (OUTBOUND_KEYS.includes(key)) await assertOutboundStock(key, [fields]);
-  const res = await lark.createRecord(TABLES[key], fields);
+  const res = await lark.createRecord(TABLES[key], (await writableRows(key, [fields]))[0]);
   await autoAddSourceDict(fields, actor);
   await audit(actor, 'create', key, auditDetail(fields));
   await autoLinkInbound(key, fields, res.record_id);
@@ -234,22 +270,30 @@ const STORAGE_EXTRA_FIELDS = {
   sales: ['销售单价'],
 };
 const storageExtraPromises = {};
+const storageExtraAt = {};
+const STORAGE_EXTRA_TTL = 10 * 60 * 1000;
 function ensureStorageExtraFields(key) {
   const names = STORAGE_EXTRA_FIELDS[key] || [];
   const tableId = TABLES[key];
   if (!names.length || !tableId) return Promise.resolve();
-  if (!storageExtraPromises[key]) {
-    storageExtraPromises[key] = (async () => {
-      const existing = new Set(await lark.listFields(tableId));
-      for (const name of names) {
-        if (existing.has(name)) continue;
-        try { await lark.createField(tableId, name, 2); } catch (e) { console.error(`ensure ${name} field failed (${key}):`, e.message); }
-      }
-    })().catch((e) => {
-      delete storageExtraPromises[key];
-      console.error(`ensure storage extra fields failed (${key}):`, e.message);
-    });
+  // 每次写入都会调用：缓存 10 分钟后重新核对一次，避免列被人删掉后进程内一直以为「已确保」
+  if (storageExtraPromises[key] && Date.now() - (storageExtraAt[key] || 0) < STORAGE_EXTRA_TTL) {
+    return storageExtraPromises[key];
   }
+  storageExtraAt[key] = Date.now();
+  storageExtraPromises[key] = (async () => {
+    const existing = new Set(await lark.listFields(tableId));
+    for (const name of names) {
+      if (existing.has(name)) continue;
+      try {
+        await lark.createField(tableId, name, 2);
+        invalidateFieldSet(key);
+      } catch (e) { console.error(`ensure ${name} field failed (${key}):`, e.message); }
+    }
+  })().catch((e) => {
+    delete storageExtraPromises[key];
+    console.error(`ensure storage extra fields failed (${key}):`, e.message);
+  });
   return storageExtraPromises[key];
 }
 // 入库成本单价（元/kg）：按「产品 + 供应商」取最近一次入库录入的成本
@@ -1148,7 +1192,7 @@ async function updateRow(key, recordId, fields, actor) {
     if (changed) await assertOutboundStock(key, [{ ...before, ...fields }], recordId);
   }
   await autoAddSourceDict(fields, actor);
-  const res = await lark.updateRecord(TABLES[key], recordId, fields);
+  const res = await lark.updateRecord(TABLES[key], recordId, (await writableRows(key, [fields]))[0]);
   await audit(actor, 'update', `${key}:${recordId}`, auditDetail(fields));
   // 上游改了日期/数量/货柜等：同一条下游入库记录跟着改，不再新增记录
   if (OUTBOUND_KEYS.includes(key)) {
@@ -1310,7 +1354,7 @@ async function batchCreateRows(key, rows, actor) {
   await ensureStorageExtraFields(key);
   // 出库提交前按统一批次规则校验库存：匹配不到或数量不足直接阻止，避免出现「出库了但库存没扣减」
   await assertOutboundStock(key, list);
-  const createdRows = await lark.batchCreate(TABLES[key], list);
+  const createdRows = await lark.batchCreate(TABLES[key], await writableRows(key, list));
   await audit(actor, 'batch_create', key, `表格批量新增 ${list.length} 条`);
   let autoOut = 0, skipped = 0, sales = 0, prod = 0;
   for (let i = 0; i < list.length; i++) {
@@ -5958,6 +6002,8 @@ module.exports = {
   maskCustomerName,
   auditDetail,
   rememberRequest,
+  writableRows,
+  invalidateFieldSet,
   recordAbnormalQuery,
   listAbnormalQueries,
   // 官网产品中心
