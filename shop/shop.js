@@ -59,6 +59,27 @@
       + '</nav></div></header>';
   }
 
+  // 返回官网：内核不支持跨文档过渡时先淡出品牌遮罩，避免整页白屏硬切
+  function bindExitVeil() {
+    var vt = typeof document.startViewTransition === 'function'
+      && !!window.CSS && !!CSS.supports && CSS.supports('selector(::view-transition-old(root))');
+    if (vt) return;
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      var a = t && t.closest ? t.closest('a[href="/"]') : null;
+      if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      var veil = document.createElement('div');
+      veil.className = 'shop-veil';
+      veil.innerHTML = '<div class="shop-veil-inner"><span class="shop-veil-mark">COCOACAI</span>'
+        + '<span class="shop-veil-name">氧芙森林</span>'
+        + '<span class="shop-veil-tip">正在返回官网…</span></div>';
+      document.body.appendChild(veil);
+      requestAnimationFrame(function () { veil.classList.add('on'); });
+      setTimeout(function () { location.href = '/'; }, 280);
+    });
+  }
+
   // ---------------- 基础工具 ----------------
   function esc(s) {
     return String(s == null ? '' : s)
@@ -1029,6 +1050,7 @@
     }
     if (!location.hash) location.hash = '#/home';
     render();
+    bindExitVeil();
   }
 
   window.addEventListener('hashchange', render);

@@ -26,7 +26,7 @@ const I18N = {
     'hero.cta1': '查看产品目录',
     'hero.cta2': '联系索样',
     'hero.cta.shop': '进入氧芙商城',
-    'hero.lookup.ph': '已索样？输入下单手机号查进度与运单号',
+    'hero.lookup.ph': '已索样？输入系统编码或手机号查进度',
     'hero.lookup.btn': '查询进度',
 
     'sample.kicker': 'SAMPLE REQUEST',
@@ -54,7 +54,7 @@ const I18N = {
     'sample.doneTitle': '提交成功',
     'sample.doneText': '我们已收到您的申请，工作人员会尽快与您联系。',
     'sample.orderNo': '订单号',
-    'sample.doneTip': '请留存订单号；之后凭下单手机号即可随时查询订单号、发货状态与运单号。',
+    'sample.doneTip': '请留存订单号；之后凭订单号或下单手机号即可随时查询发货状态与运单号。',
     'sample.track': '查询进度',
     'sample.close': '关闭',
     'sample.errNote': '请填写需求概述',
@@ -64,16 +64,17 @@ const I18N = {
 
     'track.kicker': 'SAMPLE PROGRESS',
     'track.title': '查询样品进度',
-    'track.sub': '输入下单手机号即可查询订单号与发货进度，无需记住订单号。',
-    'track.phone': '下单手机号 *',
+    'track.sub': '输入系统编码（订单号或发样/发货单号）或下单手机号，均可查询样品与发货进度。',
+    'track.phone': '下单手机号（选填）',
     'track.phone.ph': '11 位手机号',
-    'track.no': '订单号（选填）',
-    'track.no.ph': '留空则列出全部订单',
+    'track.no': '系统编码（订单号 / 发样单号，与手机号任填其一）',
+    'track.no.ph': '如 FH179820873275 或 KH20261229151911110',
     'track.btn': '查询',
     'track.querying': '查询中…',
+    'track.errEmpty': '请输入订单号或下单手机号',
     'track.errPhone': '请输入正确的 11 位手机号',
     'track.empty': '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。',
-    'track.emptyNo': '没有查到这个订单号，请核对后重试，或留空订单号查看全部订单。',
+    'track.emptyNo': '没有查到这个编码，请核对后重试。索样提交成功页的订单号、后台给你的发样/发货单号都可以查。',
     'track.count': '共 {n} 个订单',
     'track.f.type': '订单类型',
     'track.f.need': '样品需求',
@@ -232,7 +233,7 @@ const I18N = {
     'hero.cta1': 'View Catalogue',
     'hero.cta2': 'Contact & Samples',
     'hero.cta.shop': 'Enter Cocoacai Shop',
-    'hero.lookup.ph': 'Already sampled? Enter the phone number you used to track it',
+    'hero.lookup.ph': 'Already sampled? Enter your system code or phone to track it',
     'hero.lookup.btn': 'Track',
 
     'sample.kicker': 'SAMPLE REQUEST',
@@ -260,7 +261,7 @@ const I18N = {
     'sample.doneTitle': 'Request received',
     'sample.doneText': 'We have received your request and will contact you shortly.',
     'sample.orderNo': 'Order no.',
-    'sample.doneTip': 'Keep the order number; you can also track it any time with your phone number.',
+    'sample.doneTip': 'Keep the order number; you can also track it any time with your order no. or phone number.',
     'sample.track': 'Track progress',
     'sample.close': 'Close',
     'sample.errNote': 'Please describe what you need',
@@ -270,16 +271,17 @@ const I18N = {
 
     'track.kicker': 'SAMPLE PROGRESS',
     'track.title': 'Track your sample',
-    'track.sub': 'Enter the phone number you used when requesting — no order number needed.',
-    'track.phone': 'Phone used *',
+    'track.sub': 'Enter your system code (order no. or sample / shipment no.) or the phone number you used — either one works.',
+    'track.phone': 'Phone (optional)',
     'track.phone.ph': '11-digit mobile number',
-    'track.no': 'Order no. (optional)',
-    'track.no.ph': 'Leave blank to list all orders',
+    'track.no': 'System code (order no. / sample no., or use phone)',
+    'track.no.ph': 'e.g. FH179820873275 or KH20261229151911110',
     'track.btn': 'Track',
     'track.querying': 'Searching…',
+    'track.errEmpty': 'Please enter an order number or phone number',
     'track.errPhone': 'Please enter a valid 11-digit mobile number',
     'track.empty': 'No orders found for this number. Please check the number used when submitting.',
-    'track.emptyNo': 'No order matches this number. Check it, or leave it blank to list all orders.',
+    'track.emptyNo': 'No order matches this code. Use the order no. shown after submission, or the sample / shipment no. from our team.',
     'track.count': '{n} order(s)',
     'track.f.type': 'Type',
     'track.f.need': 'Sample',
@@ -931,8 +933,9 @@ document.addEventListener('DOMContentLoaded', init);
 /* ---------------- 弹窗：索样申请 / 样品进度查询（当前页弹出，不跳转） ---------------- */
 const SAMPLE_PROFILE_KEY = 'cocoacai_customer_profile';
 const SAMPLE_OPENID_KEY = 'cocoacai_openid';
-const ORDER_STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已取消': 'st-cancel' };
-const ORDER_STATE_KEY = { '待处理': 'pending', '已确认': 'ok', '已发货': 'done', '已取消': 'cancel' };
+// 「已完成」是发货申请单（发样历史）里的完成状态，对客户口径与「已发货」一致
+const ORDER_STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已完成': 'st-done', '已取消': 'st-cancel' };
+const ORDER_STATE_KEY = { '待处理': 'pending', '已确认': 'ok', '已发货': 'done', '已完成': 'done', '已取消': 'cancel' };
 let sampleCaptchaId = '';
 
 function tOf(key, fallback) {
@@ -1001,12 +1004,15 @@ function closeModal(mask) {
   mask.classList.add('hidden');
   if (!document.querySelector('.modal-mask:not(.hidden)')) document.body.classList.remove('modal-open');
 }
-function openTrack(phone) {
+function openTrack(phone, orderNo) {
   openModal('m-track');
   const input = $id('t-phone');
   const val = String(phone || '').replace(/\D/g, '').slice(0, 11);
   if (val) input.value = val;
-  if (input.value) submitTrack();
+  const noInput = $id('t-no');
+  const no = String(orderNo || '').trim();
+  if (no) noInput.value = no;
+  if (input.value || noInput.value) submitTrack();
 }
 
 async function submitSample(e) {
@@ -1098,17 +1104,20 @@ async function submitTrack(e) {
   const phone = $id('t-phone').value.trim();
   const orderNo = $id('t-no').value.trim();
   err.textContent = '';
-  if (!/^1[3-9]\d{9}$/.test(phone)) { err.textContent = tOf('track.errPhone'); return; }
+  if (!phone && !orderNo) { err.textContent = tOf('track.errEmpty'); return; }
+  if (phone && !/^1[3-9]\d{9}$/.test(phone)) { err.textContent = tOf('track.errPhone'); return; }
 
   const origin = tOf('track.btn');
   btn.disabled = true;
   btn.textContent = tOf('track.querying');
   try {
-    const r = await fetch('/api/public/my-orders?phone=' + encodeURIComponent(phone));
+    const qs = [];
+    if (phone) qs.push('phone=' + encodeURIComponent(phone));
+    if (orderNo) qs.push('no=' + encodeURIComponent(orderNo));
+    const r = await fetch('/api/public/my-orders?' + qs.join('&'));
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || tOf('track.netErr'));
-    let list = d.orders || [];
-    if (orderNo) list = list.filter((x) => String(x['订单号'] || '').indexOf(orderNo) >= 0);
+    const list = d.orders || [];
     box.classList.remove('hidden');
     if (!list.length) {
       box.innerHTML = `<p class="m-tip-sm">${orderNo ? tOf('track.emptyNo') : tOf('track.empty')}</p>`;
@@ -1146,8 +1155,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const heroForm = document.querySelector('.hero-lookup');
   if (heroForm) heroForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const input = heroForm.querySelector('input[name="phone"]');
-    openTrack(input ? input.value : '');
+    const input = heroForm.querySelector('input[name="q"]') || heroForm.querySelector('input');
+    const raw = String((input && input.value) || '').trim();
+    if (!raw) return;
+    const digits = raw.replace(/\D/g, '');
+    // 纯手机号就走手机号，其余当作订单号
+    if (/^1[3-9]\d{9}$/.test(digits) && digits === raw) openTrack(digits, '');
+    else openTrack('', raw);
   });
 
   // 所有 [data-open] 入口（联系索样单 / 查询样品进度）改为当前页弹窗
@@ -1171,4 +1185,51 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key !== 'Escape') return;
     document.querySelectorAll('.modal-mask:not(.hidden)').forEach((mask) => closeModal(mask));
   });
+
+  // 商城资源预热：进入滑入层前先把商城文档与静态资源取到缓存，减少首次打开等待
+  let shopWarmed = false;
+  const warmShop = () => {
+    if (shopWarmed) return;
+    shopWarmed = true;
+    ['/shop', '/shop/shop.css', '/shop/shop.js'].forEach((href) => {
+      if (document.head.querySelector(`link[data-warm="${href}"]`)) return;
+      const link = document.createElement('link');
+      link.rel = 'prefetch';
+      link.href = href;
+      link.setAttribute('data-warm', href);
+      document.head.appendChild(link);
+    });
+  };
+
+  // 商城入口平滑进入：提前取商城文档与静态资源，配合跨文档 View Transition 淡入淡出
+  document.querySelectorAll('a[href^="/shop"]').forEach((a) => {
+    a.addEventListener('pointerenter', warmShop, { passive: true });
+    a.addEventListener('touchstart', warmShop, { passive: true });
+    a.addEventListener('focus', warmShop);
+  });
+  if ('requestIdleCallback' in window) requestIdleCallback(warmShop, { timeout: 3000 });
+  else setTimeout(warmShop, 2500);
+
+  // 内核不支持跨文档 View Transition 时，用品牌遮罩淡出再跳转，避免整页硬切白屏；
+  // 支持的内核走原生过渡，不加遮罩以免动画叠加
+  const vtSupported = typeof document.startViewTransition === 'function'
+    && !!window.CSS && CSS.supports('selector(::view-transition-old(root))');
+  if (!vtSupported) {
+    document.querySelectorAll('a[href^="/shop"]').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const href = a.getAttribute('href');
+        if (!href) return;
+        e.preventDefault();
+        const veil = document.createElement('div');
+        veil.className = 'shop-veil';
+        veil.innerHTML = '<div class="shop-veil-inner"><span class="shop-veil-mark">COCOACAI</span>'
+          + '<span class="shop-veil-name">氧芙商城</span>'
+          + '<span class="shop-veil-tip">正在进入…</span></div>';
+        document.body.appendChild(veil);
+        requestAnimationFrame(() => veil.classList.add('on'));
+        setTimeout(() => { location.href = href; }, 280);
+      });
+    });
+  }
 });

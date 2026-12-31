@@ -34,6 +34,31 @@ test('岗位：注册「归属」映射到角色，超级管理员不开放自�
   assert.strictEqual(data.AFFILIATION_ROLE['超级管理员'], undefined);
 });
 
+test('岗位：销售岗位默认只给能干活的最小集合，不含改总账与看全公司', () => {
+  const has = (key) => data.DEFAULT_PERMS_BY_ROLE.sales.includes(key);
+  ['sales', 'ship_apply', 'ship_handle', 'crm_view', 'crm_edit', 'doc_view', 'stock_view'].forEach((k) => assert.ok(has(k), `销售缺少 ${k}`));
+  ['bonded_edit', 'shanghai_edit', 'pickup', 'stats', 'audit', 'perm_admin', 'user_admin', 'register', 'approve'].forEach((k) => assert.ok(!has(k), `销售不应拥有 ${k}`));
+  assert.strictEqual(data.AFFILIATION_ROLE['销售'], 'sales');
+});
+
+test('样品权限：独立于发货权限，库存管理岗默认含样品管理', () => {
+  assert.ok(data.ALL_PERM_KEYS.includes('sample'));
+  assert.ok(data.DEFAULT_PERMS_BY_ROLE.warehouse.includes('sample'));
+  assert.ok(!data.DEFAULT_PERMS_BY_ROLE.sales.includes('sample'), '销售岗默认不含发样处理');
+  const keys = data.PERMISSIONS.filter((p) => p.group === '样品明细').map((p) => p.key);
+  assert.deepStrictEqual(keys, ['sample'], '「样品明细」分组应只含样品管理权限');
+});
+
+test('权限点：每个权限都有分组、说明与风险级别，分组覆盖完整', () => {
+  data.PERMISSIONS.forEach((p) => {
+    assert.ok(p.group && data.PERM_GROUPS.includes(p.group), `${p.key} 分组非法`);
+    assert.ok(String(p.desc || '').length > 5, `${p.key} 缺少说明`);
+    assert.ok(['normal', 'mid', 'high'].includes(p.risk), `${p.key} 风险级别非法`);
+  });
+  data.PERM_GROUPS.forEach((g) => assert.ok(data.PERMISSIONS.some((p) => p.group === g), `分组 ${g} 无权限点`));
+  assert.ok(data.ALL_PERM_KEYS.includes('stock_view'), '库存只读权限未注册');
+});
+
 test('客户归属：全量列表与汇总接口已导出', () => {
   ['listCrmCustomers', 'listCrmCustomersAll', 'crmOverview'].forEach((name) => {
     assert.strictEqual(typeof data[name], 'function', `${name} 未导出`);

@@ -3,8 +3,9 @@
 
   var $ = function (id) { return document.getElementById(id); };
   // 订单状态 → 客户能看懂的说法
-  var STATE_TEXT = { '待处理': '已提交，待处理', '已确认': '备货中', '已发货': '已发货', '已取消': '已取消' };
-  var STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已取消': 'st-cancel' };
+  // 「已完成」是发货申请单（发样历史）里的完成状态，对客户口径与「已发货」一致
+  var STATE_TEXT = { '待处理': '已提交，待处理', '已确认': '备货中', '已发货': '已发货', '已完成': '已发货', '已取消': '已取消' };
+  var STATE_CLASS = { '待处理': 'st-pending', '已确认': 'st-ok', '已发货': 'st-done', '已完成': 'st-done', '已取消': 'st-cancel' };
 
   $('phone').addEventListener('input', function (e) {
     e.target.value = e.target.value.replace(/\D/g, '').slice(0, 11);
@@ -60,12 +61,16 @@
     var res = $('result');
     var btn = $('query-btn');
     err.textContent = '';
-    if (!/^1[3-9]\d{9}$/.test(phone)) { err.textContent = '请输入正确的 11 位手机号'; return; }
+    if (!phone && !orderNo) { err.textContent = '请输入系统编码或下单手机号'; return; }
+    if (phone && !/^1[3-9]\d{9}$/.test(phone)) { err.textContent = '请输入正确的 11 位手机号'; return; }
     btn.disabled = true;
     btn.textContent = '查询中…';
     res.classList.add('hidden');
 
-    fetch('/api/public/my-orders?phone=' + encodeURIComponent(phone))
+    var qs = [];
+    if (phone) qs.push('phone=' + encodeURIComponent(phone));
+    if (orderNo) qs.push('no=' + encodeURIComponent(orderNo));
+    fetch('/api/public/my-orders?' + qs.join('&'))
       .then(function (r) {
         return r.json().then(function (d) { return { ok: r.ok, data: d }; });
       })
@@ -74,11 +79,8 @@
         btn.textContent = '查询';
         if (!out.ok) { err.textContent = out.data.error || '查询失败'; return; }
         var list = (out.data && out.data.orders) || [];
-        if (orderNo) {
-          list = list.filter(function (d) { return String(d['订单号'] || '').indexOf(orderNo) >= 0 || String(d['订单号'] || '') === orderNo; });
-        }
         if (!list.length) {
-          res.innerHTML = '<p class="r-tip">' + (orderNo ? '没有查到这个订单号，请核对后重试，或留空订单号查看该手机号的全部订单。' : '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。') + '</p>';
+          res.innerHTML = '<p class="r-tip">' + (orderNo ? '没有查到这个编码，请核对后重试。索样提交成功页的订单号、后台给你的发样/发货单号都可以查。' : '没有查到该手机号提交的订单，请确认手机号与提交时填写的一致。') + '</p>';
           res.classList.remove('hidden');
           return;
         }
@@ -99,13 +101,14 @@
     query($('phone').value.trim(), $('order-no').value.trim());
   });
 
-  // 从主页 / 提交成功页带 ?phone= 进来时自动查询
+  // 从主页 / 提交成功页带 ?phone= 或 ?no= 进来时自动查询
   (function autoQuery() {
     var params = new URLSearchParams(location.search);
     var phone = (params.get('phone') || '').replace(/\D/g, '').slice(0, 11);
-    if (!phone) return;
-    $('phone').value = phone;
-    if (params.get('no')) $('order-no').value = params.get('no');
-    query(phone, $('order-no').value.trim());
+    var no = (params.get('no') || params.get('orderNo') || '').trim();
+    if (!phone && !no) return;
+    if (phone) $('phone').value = phone;
+    if (no) $('order-no').value = no;
+    query(phone, no);
   })();
 })();

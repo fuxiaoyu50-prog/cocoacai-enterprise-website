@@ -29,6 +29,12 @@ test('客户档案：默认状态为潜在并自动去空格', () => {
   assert.strictEqual(out['客户等级'], '');
 });
 
+test('客户档案：所在省份只接受省份简称，非法值留空', () => {
+  assert.strictEqual(data.normalizeCrmCustomer({ 客户名称: '甲公司', 所在省份: '上海' })['所在省份'], '上海');
+  assert.strictEqual(data.normalizeCrmCustomer({ 客户名称: '甲公司', 所在省份: '上海市' })['所在省份'], '');
+  assert.strictEqual(data.normalizeCrmCustomer({ 客户名称: '甲公司' })['所在省份'], '');
+});
+
 test('跟进记录：客户与跟进内容必填', () => {
   assert.throws(() => data.normalizeCrmFollowup({}), /请选择客户/);
   assert.throws(() => data.normalizeCrmFollowup({ 客户名称: '甲公司' }), /请填写跟进内容/);

@@ -1,0 +1,57 @@
+.result-head {
+  padding: 0 8rpx 12rpx;
+}
+
+.empty {
+  text-align: center;
+}
+
+.item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.item-no {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #134e4a;
+  letter-spacing: 1rpx;
+  word-break: break-all;
+}
+
+.item-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8rpx 0;
+}
+
+.item-label {
+  font-size: 26rpx;
+  color: #6b7280;
+  flex: none;
+  margin-right: 24rpx;
+}
+
+.item-value {
+  font-size: 27rpx;
+  color: #1f2937;
+  text-align: right;
+  word-break: break-all;
+}
+
+.item-value.strong {
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.foot {
+  text-align: center;
+  padding: 24rpx 0;
+}
+
+.foot-link {
+  font-size: 26rpx;
+  color: #0f766e;
+}

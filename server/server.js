@@ -200,9 +200,9 @@ route('GET', '/api/permissions', h(async (req, res) => {
 }));
 
 // ---------- 保税仓 ----------
-route('GET', '/api/bonded', (req, res) => listHandler(req, res, 'bonded', 'bonded_edit'));
+route('GET', '/api/bonded', (req, res) => listHandler(req, res, 'bonded', ['bonded_edit', 'stock_view']));
 route('GET', '/api/bonded-stock', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requireStockRead(req, res);
   if (!user) return;
   send(res, 200, await data.getBondedStock());
 }));
@@ -211,13 +211,13 @@ route('PUT', '/api/bonded/:id', (req, res, id) => updateHandler(req, res, 'bonde
 route('DELETE', '/api/bonded/:id', (req, res, id) => deleteHandler(req, res, 'bonded', id, 'bonded_edit'));
 route('POST', '/api/bonded/batch', (req, res) => batchCreateHandler(req, res, 'bonded', 'bonded_edit'));
 // ---------- 上海仓 ----------
-route('GET', '/api/shanghai-in', (req, res) => listHandler(req, res, 'shanghai_in', 'shanghai_edit'));
+route('GET', '/api/shanghai-in', (req, res) => listHandler(req, res, 'shanghai_in', ['shanghai_edit', 'stock_view']));
 route('POST', '/api/shanghai-in', (req, res) => createHandler(req, res, 'shanghai_in', 'shanghai_edit'));
 route('PUT', '/api/shanghai-in/:id', (req, res, id) => updateHandler(req, res, 'shanghai_in', id, 'shanghai_edit'));
 route('DELETE', '/api/shanghai-in/:id', (req, res, id) => deleteHandler(req, res, 'shanghai_in', id, 'shanghai_edit'));
-route('GET', '/api/shanghai-out', (req, res) => listHandler(req, res, 'shanghai_out', 'shanghai_edit'));
+route('GET', '/api/shanghai-out', (req, res) => listHandler(req, res, 'shanghai_out', ['shanghai_edit', 'stock_view']));
 route('GET', '/api/shanghai-stock', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requireStockRead(req, res);
   if (!user) return;
   send(res, 200, await data.getShanghaiStock());
 }));
@@ -228,18 +228,18 @@ route('POST', '/api/shanghai-in/batch', (req, res) => batchCreateHandler(req, re
 route('POST', '/api/shanghai-out/batch', (req, res) => batchCreateHandler(req, res, 'shanghai_out', 'shanghai_edit'));
 
 // ---------- 补充仓储（工厂仓） ----------
-route('GET', '/api/supp-in', (req, res) => listHandler(req, res, 'supp_in', 'shanghai_edit'));
+route('GET', '/api/supp-in', (req, res) => listHandler(req, res, 'supp_in', ['shanghai_edit', 'stock_view']));
 route('POST', '/api/supp-in', (req, res) => createHandler(req, res, 'supp_in', 'shanghai_edit'));
 route('PUT', '/api/supp-in/:id', (req, res, id) => updateHandler(req, res, 'supp_in', id, 'shanghai_edit'));
 route('DELETE', '/api/supp-in/:id', (req, res, id) => deleteHandler(req, res, 'supp_in', id, 'shanghai_edit'));
 route('POST', '/api/supp-in/batch', (req, res) => batchCreateHandler(req, res, 'supp_in', 'shanghai_edit'));
-route('GET', '/api/supp-out', (req, res) => listHandler(req, res, 'supp_out', 'shanghai_edit'));
+route('GET', '/api/supp-out', (req, res) => listHandler(req, res, 'supp_out', ['shanghai_edit', 'stock_view']));
 route('POST', '/api/supp-out', (req, res) => createHandler(req, res, 'supp_out', 'shanghai_edit'));
 route('PUT', '/api/supp-out/:id', (req, res, id) => updateHandler(req, res, 'supp_out', id, 'shanghai_edit'));
 route('DELETE', '/api/supp-out/:id', (req, res, id) => deleteHandler(req, res, 'supp_out', id, 'shanghai_edit'));
 route('POST', '/api/supp-out/batch', (req, res) => batchCreateHandler(req, res, 'supp_out', 'shanghai_edit'));
 route('GET', '/api/supp-stock', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requireStockRead(req, res);
   if (!user) return;
   send(res, 200, await data.getSuppStock());
 }));
@@ -250,12 +250,12 @@ route('GET', '/api/packaging', h(async (req, res) => {
   send(res, 200, await data.getPackaging());
 }));
 route('GET', '/api/stats-location', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requireStockRead(req, res);
   if (!user) return;
   send(res, 200, await data.getStatsByLocation());
 }));
 route('GET', '/api/flow-check', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'stats');
   if (!user) return;
   send(res, 200, await data.getFlowCheck());
 }));
@@ -293,7 +293,7 @@ route('POST', '/api/pickup', h(async (req, res) => {
   if (!user) return;
   send(res, 200, await data.pickup(user, await readBody(req)));
 }));
-route('GET', '/api/pickup', (req, res) => listHandler(req, res, 'pickup', 'pickup'));
+route('GET', '/api/pickup', (req, res) => listHandler(req, res, 'pickup', ['pickup', 'stock_view']));
 route('POST', '/api/pickup/batch', h(async (req, res) => {
   const user = await requirePerm(req, res, 'pickup');
   if (!user) return;
@@ -345,6 +345,9 @@ function clientIp(req) {
 }
 
 route('GET', '/api/public/captcha', h(async (req, res) => {
+  // 小程序用位图（image 组件渲染 SVG 不稳定）：/api/public/captcha?format=png
+  const u = new URL(req.url, 'http://localhost');
+  if ((u.searchParams.get('format') || '') === 'png') return send(res, 200, captcha.createPng(), { 'Cache-Control': 'no-store' });
   send(res, 200, captcha.create());
 }));
 
@@ -401,7 +404,12 @@ route('GET', '/api/public/my-orders', h(async (req, res) => {
     return send(res, 429, { error: '查询过于频繁，请稍后再试' });
   }
   const u = new URL(req.url, 'http://localhost');
-  send(res, 200, await data.queryCustomerOrdersByPhone(u.searchParams.get('phone') || ''));
+  // 订单号或手机号任填其一即可查询（两者都填则取交集）；小程序带 openid 时自动列「我的记录」
+  send(res, 200, await data.queryCustomerOrders({
+    phone: u.searchParams.get('phone') || '',
+    orderNo: u.searchParams.get('no') || u.searchParams.get('orderNo') || '',
+    openid: u.searchParams.get('openid') || '',
+  }));
 }));
 
 // 预留：客户凭订单号 + 手机号查询进度（页面入口暂不开放）
@@ -417,25 +425,25 @@ route('GET', '/api/public/order-status', h(async (req, res) => {
 
 // ---------- 客户订单（后台处理） ----------
 route('GET', '/api/orders', h(async (req, res) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'ship_apply', 'sample']);
   if (!user) return;
   send(res, 200, await data.listCustomerOrders());
 }));
 
 route('POST', '/api/orders/:id/confirm', h(async (req, res, id) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'ship_apply', 'sample']);
   if (!user) return;
   send(res, 200, await data.confirmCustomerOrder(user, id));
 }));
 
 route('POST', '/api/orders/:id/complete', h(async (req, res, id) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'ship_apply', 'sample']);
   if (!user) return;
   send(res, 200, await data.completeCustomerOrder(user, id, await readBody(req)));
 }));
 
 route('POST', '/api/orders/:id/cancel', h(async (req, res, id) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'ship_apply', 'sample']);
   if (!user) return;
   const body = await readBody(req);
   send(res, 200, await data.cancelCustomerOrder(user, id, body['备注'] || body.note || ''));
@@ -742,6 +750,23 @@ route('GET', '/api/crm/customers/all', h(async (req, res) => {
   if (!user) return;
   send(res, 200, await data.listCrmCustomersAll());
 }));
+// 索样自动建档的客户（待核实）：列出与清理（只删无跟进记录的）
+route('GET', '/api/crm/sample-auto', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['crm_view', 'crm_edit']);
+  if (!user) return;
+  send(res, 200, await data.listSampleAutoCustomers());
+}));
+route('POST', '/api/crm/sample-auto/cleanup', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.cleanupSampleAutoCustomers(user));
+}));
+// 历史自动建档客户归属到负责人名下（建档人为空且负责人能对上账号时）
+route('POST', '/api/crm/sample-auto/assign', h(async (req, res) => {
+  const user = await requirePerm(req, res, 'crm_edit');
+  if (!user) return;
+  send(res, 200, await data.assignSampleAutoCustomers(user));
+}));
 route('POST', '/api/crm/customers', h(async (req, res) => {
   const user = await requirePerm(req, res, 'crm_edit');
   if (!user) return;
@@ -959,6 +984,25 @@ route('GET', '/api/public/wx/openid', h(async (req, res) => {
   send(res, 200, { openid: d.openid });
 }));
 
+// ---------- 微信小程序登录：wx.login 的 code 换 openid（只用于「我的记录」，不返回 session_key） ----------
+// 必须单独配置小程序的 AppID/Secret：公众号的 AppID 无法用于 jscode2session，未配置时直接返回未启用
+route('POST', '/api/public/wx/mini-session', h(async (req, res) => {
+  const appid = process.env.WX_MINI_APPID || '';
+  const secret = process.env.WX_MINI_SECRET || '';
+  if (!appid || !secret) return send(res, 503, { enabled: false, error: '小程序登录未配置' });
+  if (!(await publicLimiter.hit(`mini:${clientIp(req)}`, 30, 60000)).allowed) {
+    return send(res, 429, { error: '请求过于频繁，请稍后再试' });
+  }
+  const body = await readBody(req);
+  const code = String(body.code || '').trim();
+  if (!code) return send(res, 400, { error: '缺少登录 code' });
+  const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${encodeURIComponent(appid)}&secret=${encodeURIComponent(secret)}&js_code=${encodeURIComponent(code)}&grant_type=authorization_code`;
+  const r = await fetch(url);
+  const d = await r.json();
+  if (!d.openid) return send(res, 400, { error: d.errmsg || '微信登录失败' });
+  send(res, 200, { enabled: true, openid: d.openid, unionid: d.unionid || '' });
+}));
+
 // ---------- 公开注册（登录页自助注册，提交后待审批） ----------
 route('POST', '/api/public/register', h(async (req, res) => {
   send(res, 200, await data.createRegistration(await readBody(req)));
@@ -1042,53 +1086,55 @@ route('POST', '/api/shipping', h(async (req, res) => {
   send(res, 200, await data.createShipRequest(user, await readBody(req)));
 }));
 route('GET', '/api/shipping', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  // 发货/发样记录含客户与地址：只有销售、发货处理与汇总统计相关岗位可读
+  const user = await requireAnyPerm(req, res, ['ship_apply', 'ship_handle', 'sample', 'sales', 'stats', 'production']);
   if (!user) return;
   send(res, 200, await data.listShipRequests(user));
 }));
 route('POST', '/api/shipping/:id/handle', h(async (req, res, id) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  // 发样由「样品管理」处理，销售发货由「发货历史记录」处理
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'sample']);
   if (!user) return;
   send(res, 200, await data.handleShipRequest(user, id, await readBody(req)));
 }));
 // 已发货记录的物流信息补充 / 修改
 route('PUT', '/api/shipping/:id', h(async (req, res, id) => {
-  const user = await requirePerm(req, res, 'ship_handle');
+  const user = await requireAnyPerm(req, res, ['ship_handle', 'sample']);
   if (!user) return;
   send(res, 200, await data.updateShipFields(user, id, await readBody(req)));
 }));
 
 // ---------- 生产使用明细 ----------
 route('GET', '/api/production', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   send(res, 200, await data.listProduction());
 }));
 route('PUT', '/api/production/:id', h(async (req, res, id) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   send(res, 200, await data.updateProduction(id, await readBody(req), user.username));
 }));
 // 生产数据修改：覆盖原数据，并同步下游的产出出库 / 产出入库
 route('PUT', '/api/production/:id/edit', h(async (req, res, id) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   send(res, 200, await data.updateProductionFull(id, await readBody(req), user.username));
 }));
 // 多批次合并为一张生产单 / 生产单拆回
 route('POST', '/api/production/merge', h(async (req, res) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   const body = await readBody(req);
   send(res, 200, await data.mergeProductionItems(body.ids, body.orderNo, user.username));
 }));
 route('POST', '/api/production/:id/split', h(async (req, res, id) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   send(res, 200, await data.splitProductionOrder(id, user.username));
 }));
 route('POST', '/api/production/:id/complete', h(async (req, res, id) => {
-  const user = await requireAuth(req, res);
+  const user = await requirePerm(req, res, 'production');
   if (!user) return;
   send(res, 200, await data.completeProduction(id, user.username));
 }));
@@ -1118,6 +1164,13 @@ route('GET', '/api/stats', h(async (req, res) => {
   send(res, 200, await data.getStats());
 }));
 
+// ---------- 入库成本单价（汇总统计核算毛利用） ----------
+route('GET', '/api/product-costs', h(async (req, res) => {
+  const user = await requireAnyPerm(req, res, ['stats', 'bonded_edit', 'shanghai_edit']);
+  if (!user) return;
+  send(res, 200, await data.getProductCosts());
+}));
+
 // ---------- 销量统计（按月） ----------
 route('GET', '/api/sales/summary', h(async (req, res) => {
   const user = await requirePerm(req, res, 'stats');
@@ -1135,8 +1188,13 @@ route('GET', '/api/sales/customer', h(async (req, res) => {
 }));
 
 // ---------- 通用 CRUD 处理器 ----------
+// 仓储类「查看」权限：本仓可编辑权限，或只读的库存查看权限（只读不会放开写接口）
+const STOCK_READ_PERMS = ['bonded_edit', 'shanghai_edit', 'pickup', 'stock_view'];
+async function requireStockRead(req, res) {
+  return requireAnyPerm(req, res, STOCK_READ_PERMS);
+}
 async function listHandler(req, res, key, perm) {
-  const user = await requirePerm(req, res, perm);
+  const user = Array.isArray(perm) ? await requireAnyPerm(req, res, perm) : await requirePerm(req, res, perm);
   if (!user) return;
   try { send(res, 200, await data.listTable(key)); } catch (e) { send(res, 500, { error: e.message }); }
 }

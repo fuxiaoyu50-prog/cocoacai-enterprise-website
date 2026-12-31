@@ -1,0 +1,81 @@
+<view class="wrap">
+  <view class="card">
+    <text class="kicker">SAMPLE PROGRESS</text>
+    <view class="h1">查询发货进度</view>
+    <text class="muted">输入系统编码（订单号或发样单号）或下单手机号，均可查询。</text>
+
+    <view class="field" style="margin-top:24rpx">
+      <text class="label">系统编码</text>
+      <input class="input" placeholder="如 FH179820873275 或 KH20261229151911110" value="{{no}}" bindinput="onNoInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">下单手机号（选填）</text>
+      <input class="input" type="number" maxlength="11" placeholder="11 位手机号" value="{{phone}}" bindinput="onPhoneInput" />
+    </view>
+
+    <text class="err" wx:if="{{err}}">{{err}}</text>
+    <button class="btn btn-primary" bindtap="onQuery" disabled="{{loading}}">{{loading ? '查询中…' : '查询'}}</button>
+  </view>
+
+  <view wx:if="{{searched && !loading && !list.length && !err}}" class="card empty">
+    <text class="muted">没有查到记录。</text>
+    <text class="hint">编码请照抄提交成功页或后台给你的单号；只记得手机号时，填手机号即可。</text>
+  </view>
+
+  <view wx:if="{{list.length}}" class="result-head">
+    <text class="muted">共 {{list.length}} 条记录</text>
+  </view>
+
+  <view class="card" wx:for="{{list}}" wx:key="no">
+    <view class="item-head">
+      <text class="item-no" bindtap="copyNo" data-no="{{item.no}}">{{item.no}}</text>
+      <text class="badge {{item.cls}}">{{item.state}}</text>
+    </view>
+
+    <view class="item-row" wx:if="{{item.type}}">
+      <text class="item-label">订单类型</text>
+      <text class="item-value">{{item.type}}</text>
+    </view>
+    <view class="item-row" wx:if="{{item.need}}">
+      <text class="item-label">样品需求</text>
+      <text class="item-value">{{item.need}}</text>
+    </view>
+    <view class="item-row" wx:if="{{item.qty}}">
+      <text class="item-label">数量</text>
+      <text class="item-value">{{item.qty}}</text>
+    </view>
+    <view class="item-row" wx:if="{{item.receiver}}">
+      <text class="item-label">收货人</text>
+      <text class="item-value">{{item.receiver}}</text>
+    </view>
+    <view class="item-row" wx:if="{{item.submit}}">
+      <text class="item-label">提交时间</text>
+      <text class="item-value">{{item.submit}}</text>
+    </view>
+
+    <view wx:if="{{item.hasShip}}">
+      <view class="divider"></view>
+      <view class="item-row" wx:if="{{item.carrier}}">
+        <text class="item-label">承运公司</text>
+        <text class="item-value">{{item.carrier}}</text>
+      </view>
+      <view class="item-row" wx:if="{{item.waybill}}">
+        <text class="item-label">运单号</text>
+        <text class="item-value strong">{{item.waybill}}</text>
+      </view>
+      <view class="item-row" wx:if="{{item.place}}">
+        <text class="item-label">发出地点</text>
+        <text class="item-value">{{item.place}}</text>
+      </view>
+      <view class="item-row" wx:if="{{item.shipTime}}">
+        <text class="item-label">发货时间</text>
+        <text class="item-value">{{item.shipTime}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="foot">
+    <text class="foot-link" bindtap="goOrder">继续申请样品 ›</text>
+  </view>
+</view>

@@ -1200,3 +1200,61 @@ body.modal-open { overflow: hidden; }
   .contact-status-link { align-self: flex-start; }
   .contact-aside { padding: 22px 20px; }
 }
+
+/* =========================================================
+   官网 ⇄ 商城 跨文档平滑过渡（View Transitions）
+   两页都声明 navigation:auto 才会启用；旧内核不支持时自动降级为普通跳转
+   ========================================================= */
+@view-transition { navigation: auto; }
+
+::view-transition-old(root) {
+  animation: vt-fade-out 240ms cubic-bezier(.22, .61, .36, 1) both;
+}
+::view-transition-new(root) {
+  animation: vt-fade-in 320ms cubic-bezier(.22, .61, .36, 1) both;
+}
+
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-fade-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) { animation: none; }
+}
+
+/* 进入商城的品牌遮罩：仅在浏览器不支持跨文档过渡时启用（微信内置浏览器等） */
+.shop-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sand);
+  opacity: 0;
+  transition: opacity .26s var(--ease);
+}
+.shop-veil.on { opacity: 1; }
+.shop-veil-inner { text-align: center; }
+.shop-veil-mark {
+  display: block;
+  font-size: 12px;
+  letter-spacing: .32em;
+  color: var(--gold);
+  font-weight: 600;
+}
+.shop-veil-name {
+  display: block;
+  margin-top: 10px;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: .04em;
+}
+.shop-veil-tip {
+  display: block;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  letter-spacing: .08em;
+}

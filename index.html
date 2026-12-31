@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261229b">
+<link rel="stylesheet" href="styles.css?v=20261229f">
 </head>
 <body>
 
@@ -70,9 +70,9 @@
       <a href="#products" class="btn btn-outline-light" data-i18n="hero.cta1">查看产品目录</a>
     </div>
 
-    <!-- 索样进度查询：首屏即可填，凭下单手机号查订单号与运单号 -->
+    <!-- 索样进度查询：首屏即可填订单号或下单手机号 -->
     <form class="contact-lookup hero-lookup" action="/app/order-status.html" method="get">
-      <input name="phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" data-i18n-placeholder="hero.lookup.ph" placeholder="已索样？输入下单手机号查进度与运单号" aria-label="下单手机号" data-i18n-aria="hero.lookup.ph" />
+      <input name="q" type="text" maxlength="40" autocomplete="off" data-i18n-placeholder="hero.lookup.ph" placeholder="已索样？输入系统编码或手机号查进度" aria-label="系统编码或下单手机号" data-i18n-aria="hero.lookup.ph" />
       <button type="submit" data-i18n="hero.lookup.btn">查询进度</button>
     </form>
   </div>
@@ -506,17 +506,17 @@
       <button type="button" class="modal-x" data-close aria-label="关闭">×</button>
       <p class="modal-kicker" data-i18n="track.kicker">SAMPLE PROGRESS</p>
       <h3 class="modal-title" id="m-track-title" data-i18n="track.title">查询样品进度</h3>
-      <p class="modal-sub" data-i18n="track.sub">输入下单手机号即可查询订单号与发货进度，无需记住订单号。</p>
+      <p class="modal-sub" data-i18n="track.sub">输入系统编码（订单号或发样/发货单号）或下单手机号，均可查询样品与发货进度。</p>
 
       <form id="track-form" novalidate>
         <div class="m-grid">
           <label class="m-field">
-            <span data-i18n="track.phone">下单手机号 *</span>
-            <input id="t-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" data-i18n-placeholder="track.phone.ph" />
+            <span data-i18n="track.no">系统编码（订单号 / 发样单号，与手机号任填其一）</span>
+            <input id="t-no" type="text" placeholder="如 FH179820873275 或 KH20261229151911110" data-i18n-placeholder="track.no.ph" />
           </label>
           <label class="m-field">
-            <span data-i18n="track.no">订单号（选填）</span>
-            <input id="t-no" type="text" placeholder="留空则列出全部订单" data-i18n-placeholder="track.no.ph" />
+            <span data-i18n="track.phone">下单手机号（选填）</span>
+            <input id="t-phone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" data-i18n-placeholder="track.phone.ph" />
           </label>
         </div>
         <p class="m-err" id="track-err"></p>
@@ -527,6 +527,6 @@
     </div>
   </div>
 
-<script src="script.js?v=20261229b"></script>
+<script src="script.js?v=20261229f"></script>
 </body>
 </html>

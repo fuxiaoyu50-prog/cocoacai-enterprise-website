@@ -1,0 +1,14 @@
+{
+  "appid": "wx0000000000000000",
+  "projectname": "cocoacai-mini",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "libVersion": "latest",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  }
+}

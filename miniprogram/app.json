@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/order/index",
+    "pages/status/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "氧芙森林",
+    "navigationBarBackgroundColor": "#0f766e",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f7f7f5"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

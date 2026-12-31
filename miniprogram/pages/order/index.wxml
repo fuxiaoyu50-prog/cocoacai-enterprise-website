@@ -1,0 +1,91 @@
+<view class="wrap" wx:if="{{!done}}">
+  <view class="card">
+    <text class="kicker">SAMPLE REQUEST</text>
+    <view class="h1">申请样品</view>
+    <text class="muted">提交后销售经理将在 1 个工作日内与您确认样品与运费。</text>
+  </view>
+
+  <view class="card">
+    <view class="field">
+      <text class="label">用途<text class="req">*</text></text>
+      <input class="input" placeholder="如：测试 / 生产 / 打样" value="{{form.purpose}}" data-key="purpose" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">品牌 / 公司名称<text class="req">*</text></text>
+      <input class="input" placeholder="请输入品牌或公司名称" value="{{form.company}}" data-key="company" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">产品（可从目录选择）</text>
+      <picker wx:if="{{productNames.length}}" mode="selector" range="{{productNames}}" bindchange="onProductChange">
+        <view class="picker {{form.product ? '' : 'empty'}}">{{form.product || '请选择产品（也可留空，在下方写需求）'}}</view>
+      </picker>
+      <input wx:else class="input" placeholder="请输入产品名称" value="{{form.product}}" data-key="product" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">数量与单位</text>
+      <view class="row-2">
+        <input class="input" type="digit" placeholder="数量" value="{{form.qty}}" data-key="qty" bindinput="onInput" />
+        <input class="input" placeholder="单位（g / kg / 袋 / 瓶 / 份）" value="{{form.unit}}" data-key="unit" bindinput="onInput" />
+      </view>
+    </view>
+
+    <view class="field">
+      <text class="label">需求概述</text>
+      <textarea class="textarea" placeholder="请说明需要的样品、规格或测试方向" value="{{form.note}}" data-key="note" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">服务销售经理</text>
+      <input class="input" placeholder="选填，如：唐浩然" value="{{form.manager}}" data-key="manager" bindinput="onInput" />
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="field">
+      <text class="label">收货人姓名<text class="req">*</text></text>
+      <input class="input" placeholder="请输入收货人姓名" value="{{form.receiver}}" data-key="receiver" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">联系电话<text class="req">*</text></text>
+      <input class="input" type="number" maxlength="11" placeholder="11 位手机号码" value="{{form.phone}}" data-key="phone" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">收货地址<text class="req">*</text></text>
+      <textarea class="textarea" placeholder="省 / 市 / 区 及详细地址" value="{{form.address}}" data-key="address" bindinput="onInput" />
+    </view>
+
+    <view class="field">
+      <text class="label">验证码<text class="req">*</text></text>
+      <view class="row-2">
+        <input class="input" type="number" maxlength="4" placeholder="4 位数字" value="{{captchaCode}}" bindinput="onCaptchaInput" />
+        <image class="captcha" wx:if="{{captchaImg}}" src="{{captchaImg}}" mode="aspectFit" bindtap="refreshCaptcha" />
+        <view class="captcha placeholder" wx:else bindtap="refreshCaptcha">点击加载</view>
+      </view>
+      <text class="hint">看不清？点击图片换一张</text>
+    </view>
+  </view>
+
+  <text class="err" wx:if="{{err}}">{{err}}</text>
+  <button class="btn btn-primary" bindtap="submit" disabled="{{submitting}}">{{submitting ? '提交中…' : '提交申请'}}</button>
+  <text class="foot-hint">首次样品免费，运费到付；信息仅用于本次索样与后续跟进。</text>
+</view>
+
+<view class="wrap" wx:else>
+  <view class="card done">
+    <text class="done-icon">✓</text>
+    <view class="h2">提交成功</view>
+    <text class="muted">我们已收到您的申请，销售经理会尽快与您确认样品与运费。</text>
+    <view class="order-no">
+      <text class="order-no-label">系统编码</text>
+      <text class="order-no-value">{{orderNo}}</text>
+    </view>
+    <button class="btn btn-ghost" bindtap="copyOrderNo">复制编码</button>
+    <button class="btn btn-primary" bindtap="goStatus">查看发货进度</button>
+    <text class="foot-hint">请留存该编码；后续凭编码或下单手机号均可查询发货状态与运单号。</text>
+  </view>
+</view>

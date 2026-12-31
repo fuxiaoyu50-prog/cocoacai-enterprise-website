@@ -16,26 +16,40 @@ const state = {
   docsFilter: { q: '', type: '' }, // 产品资料：搜索关键词与类型筛选
 };
 
+// 权限点（与 server/data.js 的 PERMISSIONS 保持一致）：group 分组、desc 说明、risk 风险级别
+// risk=high 表示会影响总账/他人数据/账号安全，勾选时在界面上明确提示
+const PERM_GROUPS = ['销售明细', '样品明细', '客户与项目', '仓储与库存', '生产', '资料与内容', '数据与审计', '系统管理'];
 const PERMISSIONS = [
-  { key: 'perm_admin', label: '权限管理' },
-  { key: 'user_admin', label: '用户管理' },
-  { key: 'approve', label: '注册审批' },
-  { key: 'register', label: '代注册新操作员' },
-  { key: 'bonded_edit', label: '保税仓数据（查看/修改）' },
-  { key: 'shanghai_edit', label: '上海仓数据（查看/修改）' },
-  { key: 'pickup', label: '保税仓出库（原提货）' },
-  { key: 'ship_apply', label: '待处理发货需求' },
-  { key: 'ship_handle', label: '发货历史记录' },
-  { key: 'audit', label: '操作日志查看' },
-  { key: 'stats', label: '汇总统计查看' },
-  { key: 'sales', label: '销售管理' },
-  { key: 'production', label: '生产使用明细' },
-  { key: 'product_edit', label: '官网产品中心（系列/产品）' },
-  { key: 'stock_status', label: '库存状态标记（在售/下架/封存）' },
-  { key: 'crm_view', label: '客户与跟进（查看）' },
-  { key: 'crm_edit', label: '客户与跟进（编辑）' },
-  { key: 'doc_view', label: '产品资料（查看/下载）' },
-  { key: 'doc_edit', label: '产品资料（上传/作废）' },
+  { key: 'sales', group: '销售明细', label: '销售明细记录与销售数据（查看/补填）', desc: '查看销售明细与销售数据，补填客户、合同金额、销售单价、付款方式；不改库存账。', risk: 'mid' },
+  { key: 'ship_apply', group: '销售明细', label: '待处理发货需求（处理订单）', desc: '处理客户采购订单：登记销售信息、生成发货申请；新采购订单会通知到你。', risk: 'normal' },
+  { key: 'ship_handle', group: '销售明细', label: '发货历史记录（处理发货）', desc: '处理销售发货、填写物流信息；新发货申请会通知到你。', risk: 'mid' },
+  { key: 'sample', group: '样品明细', label: '样品管理（发样申请 / 发样历史 / 已发样品统计）', desc: '查看并处理索样申请、发样历史与已发样品统计；发样会按克重扣减库存，新索样会通知到你。', risk: 'mid' },
+  { key: 'crm_view', group: '客户与项目', label: '客户与跟进（查看）', desc: '查看客户档案、跟进记录、项目详情与客户情况汇总。', risk: 'normal' },
+  { key: 'crm_edit', group: '客户与项目', label: '客户与跟进（编辑）', desc: '新增或修改客户、跟进记录与项目。', risk: 'mid' },
+  { key: 'stock_view', group: '仓储与库存', label: '库存与出入库（只读）', desc: '查看各仓库存与出入库记录，不能新增、修改、删除。', risk: 'normal' },
+  { key: 'bonded_edit', group: '仓储与库存', label: '保税仓数据（可增删改）', desc: '新增、修改、删除保税仓出入库记录，会直接改变库存账。', risk: 'high' },
+  { key: 'shanghai_edit', group: '仓储与库存', label: '上海仓与其他仓数据（可增删改）', desc: '新增、修改、删除上海仓与补充仓出入库记录，会直接改变库存账。', risk: 'high' },
+  { key: 'pickup', group: '仓储与库存', label: '保税仓出库（自提/原提货）', desc: '保税仓出库与自提申请及记录，出库会扣减库存。', risk: 'high' },
+  { key: 'stock_status', group: '仓储与库存', label: '库存状态标记（在售/下架/封存）', desc: '标记产品对外销售状态，不影响数量。', risk: 'normal' },
+  { key: 'production', group: '生产', label: '生产使用明细', desc: '登记投料、合并生产单、记录产出与完成。', risk: 'mid' },
+  { key: 'doc_view', group: '资料与内容', label: '产品资料（查看/下载）', desc: '查看并下载 COA、检测报告、报关单等资料。', risk: 'normal' },
+  { key: 'doc_edit', group: '资料与内容', label: '产品资料（上传/作废）', desc: '上传与作废产品资料。', risk: 'mid' },
+  { key: 'product_edit', group: '资料与内容', label: '官网产品中心（系列/产品）', desc: '维护官网展示的产品与系列内容。', risk: 'mid' },
+  { key: 'shop', group: '资料与内容', label: '氧芙商城（商品/订单/客户）', desc: '维护商城商品、价格、订单与商城客户。', risk: 'mid' },
+  { key: 'stats', group: '数据与审计', label: '汇总统计与流转核查（全公司）', desc: '查看全公司销售、库存、毛利与客户汇总，以及流转核查。', risk: 'high' },
+  { key: 'audit', group: '数据与审计', label: '操作日志与系统维护', desc: '查看全系统操作日志，进入系统维护页。', risk: 'high' },
+  { key: 'perm_admin', group: '系统管理', label: '权限管理', desc: '修改所有操作员的权限（超管除外）。', risk: 'high' },
+  { key: 'user_admin', group: '系统管理', label: '用户管理', desc: '新增、编辑、删除账号，重置密码。', risk: 'high' },
+  { key: 'approve', group: '系统管理', label: '注册审批', desc: '审批自助注册申请。', risk: 'mid' },
+  { key: 'register', group: '系统管理', label: '代注册新操作员', desc: '替他人创建账号。', risk: 'high' },
+];
+const PERM_TEMPLATES = [
+  { key: 'sales', label: '销售（标准）', perms: ['sales', 'ship_apply', 'ship_handle', 'crm_view', 'crm_edit', 'doc_view', 'stock_view'], note: '能处理销售与发货、看客户与库存；不能改库存账、不看全公司汇总' },
+  { key: 'client_manager', label: '客户经理', perms: ['crm_view', 'crm_edit', 'sales', 'ship_apply', 'stats', 'doc_view', 'doc_edit', 'stock_view'], note: '客户为主，含全公司汇总' },
+  { key: 'warehouse', label: '库存管理', perms: ['bonded_edit', 'shanghai_edit', 'pickup', 'ship_apply', 'ship_handle', 'sample', 'stock_status', 'stats', 'doc_view', 'doc_edit'], note: '各仓出入库、发货与发样处理' },
+  { key: 'production_manager', label: '生产管理', perms: ['production', 'ship_apply', 'stats', 'doc_view', 'stock_view'], note: '生产使用明细与发货申请' },
+  { key: 'designer', label: '设计师', perms: ['product_edit', 'shop', 'stats', 'doc_view'], note: '官网与商城内容维护' },
+  { key: 'bonded', label: '合作商操作员', perms: ['bonded_edit', 'ship_apply', 'stats', 'doc_view'], note: '只能操作保税仓数据' },
 ];
 
 // 每包装折合 kg：带重量单位的规格先换算成 kg 再取数（950g/瓶 → 0.95、500克/袋 → 0.5、1.02kg/包 → 1.02、2吨/车 → 2000）
@@ -214,6 +228,7 @@ const MODULES = {
   bonded: {
     title: '入库申请及记录',
     api: '/api/bonded',
+    writePerm: 'bonded_edit',
     merge: ['货柜号'],
     remain: 'product',
     remainApi: '/api/bonded-stock',
@@ -223,6 +238,7 @@ const MODULES = {
     fields: [
       { key: '入库日期', label: '入库日期', type: 'date', def: () => dfEnsure(state.view).selectedDate || todayStr() },
       ...baseFields('到货数量', '到货数量'),
+      { key: '成本单价', label: '成本单价(元/kg)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 入库日期: dfEnsure(state.view).selectedDate || todayStr() }),
@@ -231,6 +247,7 @@ const MODULES = {
   shanghai_in: {
     title: '入库申请及记录',
     api: '/api/shanghai-in',
+    writePerm: 'shanghai_edit',
     remain: 'product',
     remainApi: '/api/shanghai-stock',
     dateField: '入库日期',
@@ -239,6 +256,7 @@ const MODULES = {
     fields: [
       { key: '入库日期', label: '入库日期', type: 'date', def: () => dfEnsure(state.view).selectedDate || todayStr() },
       ...baseFields('到货数量', '到货数量', true),
+      { key: '成本单价', label: '成本单价(元/kg)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 入库日期: dfEnsure(state.view).selectedDate || todayStr() }),
@@ -247,6 +265,7 @@ const MODULES = {
   shanghai_out: {
     title: '出库申请及记录',
     api: '/api/shanghai-out',
+    writePerm: 'shanghai_edit',
     remain: 'product',
     remainApi: '/api/shanghai-stock',
     dateField: '出库日期',
@@ -259,6 +278,7 @@ const MODULES = {
       { key: '收货人', label: '收货人', type: 'dictfree' },
       { key: '用途', label: '用途', type: 'combo', options: ['销售', '生产', '样品'] },
       { key: '收货信息', label: '收货信息', type: 'text' },
+      { key: '运输费', label: '运输费(元)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 出库日期: dfEnsure(state.view).selectedDate || todayStr(), 货物来源: '上海仓' }),
@@ -267,6 +287,7 @@ const MODULES = {
   supp_in: {
     title: '入库申请及记录',
     api: '/api/supp-in',
+    writePerm: 'shanghai_edit',
     remain: 'product',
     remainApi: '/api/supp-stock',
     dateField: '入库日期',
@@ -276,6 +297,7 @@ const MODULES = {
       { key: '入库日期', label: '入库日期', type: 'date', def: () => dfEnsure(state.view).selectedDate || todayStr() },
       { key: '仓库', label: '仓库', type: 'text' },
       ...baseFields('到货数量', '到货数量', true),
+      { key: '成本单价', label: '成本单价(元/kg)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 入库日期: dfEnsure(state.view).selectedDate || todayStr() }),
@@ -284,6 +306,7 @@ const MODULES = {
   supp_out: {
     title: '出库申请及记录',
     api: '/api/supp-out',
+    writePerm: 'shanghai_edit',
     remain: 'product',
     remainApi: '/api/supp-stock',
     dateField: '出库日期',
@@ -298,6 +321,7 @@ const MODULES = {
       { key: '收货方', label: '收货方', type: 'dictfree' },
       { key: '用途', label: '用途', type: 'combo', options: ['销售', '生产', '样品'] },
       { key: '收货信息', label: '收货信息', type: 'text' },
+      { key: '运输费', label: '运输费(元)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 出库日期: dfEnsure(state.view).selectedDate || todayStr() }),
@@ -309,35 +333,37 @@ const MODULES = {
 const NAV = [
   { key: 'notify', label: '通知', perm: null },
   { key: 'stats', label: '汇总统计', perm: 'stats' },
+  // 产品资料库：内部使用，按产品 + 供应商归档 COA / 检测报告 / 报关单等（不对外公开）
+  { key: 'docs', label: '产品资料', perm: 'doc_view' },
   {
     group: '库存明细',
     collapsed: true,
     subs: [
       {
         label: '保税仓储明细',
-        perm: 'bonded_edit',
+        permAny: ['bonded_edit', 'stock_view'],
         items: [
           { key: 'bonded_stock', label: '仓库库存明细' },
-          { key: 'bonded', label: '入库申请及记录' },
-          { key: 'pickup', label: '出库申请及记录', perm: 'pickup' },
+          { key: 'bonded', label: '入库申请及记录', writePerm: 'bonded_edit' },
+          { key: 'pickup', label: '出库申请及记录', permAny: ['pickup', 'stock_view'], writePerm: 'pickup' },
         ],
       },
       {
         label: '上海仓储明细',
-        perm: 'shanghai_edit',
+        permAny: ['shanghai_edit', 'stock_view'],
         items: [
           { key: 'shanghai_stock', label: '仓库库存明细' },
-          { key: 'shanghai_in', label: '入库申请及记录' },
-          { key: 'shanghai_out', label: '出库申请及记录' },
+          { key: 'shanghai_in', label: '入库申请及记录', writePerm: 'shanghai_edit' },
+          { key: 'shanghai_out', label: '出库申请及记录', writePerm: 'shanghai_edit' },
         ],
       },
       {
         label: '其他仓库仓储明细',
-        perm: 'shanghai_edit',
+        permAny: ['shanghai_edit', 'stock_view'],
         items: [
           { key: 'supp_stock', label: '仓库库存明细' },
-          { key: 'supp_in', label: '入库申请及记录' },
-          { key: 'supp_out', label: '出库申请及记录' },
+          { key: 'supp_in', label: '入库申请及记录', writePerm: 'shanghai_edit' },
+          { key: 'supp_out', label: '出库申请及记录', writePerm: 'shanghai_edit' },
         ],
       },
     ],
@@ -353,27 +379,23 @@ const NAV = [
     ],
   },
   {
-    group: '销售与样品明细',
+    group: '销售明细',
     collapsed: true,
-    subs: [
-      {
-        label: '销售发货管理',
-        items: [
-          { key: 'sales_stats', label: '销售明细记录', perm: 'sales' },
-          { key: 'sales_records', label: '销售数据及记录', perm: 'sales' },
-          { key: 'ship_apply', label: '待处理发货需求', permAny: ['ship_apply', 'ship_handle'] },
-          { key: 'ship_handle', label: '发货历史记录', perm: 'ship_handle' },
-        ],
-      },
-      {
-        label: '样品发货管理',
-        perm: 'ship_handle',
-        items: [
-          { key: 'sample_stats', label: '已发样品统计数据' },
-          { key: 'sample_detail', label: '发样历史记录明细' },
-          { key: 'sample_apply', label: '发样申请' },
-        ],
-      },
+    items: [
+      // 销售发货管理
+      { key: 'sales_stats', label: '销售明细记录', perm: 'sales' },
+      { key: 'sales_records', label: '销售数据及记录', perm: 'sales' },
+      { key: 'ship_apply', label: '待处理发货需求', permAny: ['ship_apply', 'ship_handle'] },
+      { key: 'ship_handle', label: '发货历史记录', perm: 'ship_handle' },
+    ],
+  },
+  {
+    group: '样品明细',
+    collapsed: true,
+    items: [
+      { key: 'sample_stats', label: '已发样品统计数据', perm: 'sample' },
+      { key: 'sample_detail', label: '发样历史记录', perm: 'sample' },
+      { key: 'sample_apply', label: '发样申请', perm: 'sample' },
     ],
   },
   {
@@ -382,8 +404,8 @@ const NAV = [
     items: [
       { key: 'crm_overview', label: '客户情况汇总', permAny: ['crm_view', 'crm_edit'] },
       { key: 'crm_customers', label: '客户档案', permAny: ['crm_view', 'crm_edit'] },
-      { key: 'crm_projects', label: '项目详情', permAny: ['crm_view', 'crm_edit'] },
       { key: 'crm_followups', label: '跟进记录', permAny: ['crm_view', 'crm_edit'] },
+      { key: 'crm_projects', label: '项目详情', permAny: ['crm_view', 'crm_edit'] },
     ],
   },
   {
@@ -409,8 +431,6 @@ const NAV = [
       },
     ],
   },
-  // 产品资料库：内部使用，按产品 + 供应商归档 COA / 检测报告 / 报关单等（不对外公开）
-  { key: 'docs', label: '产品资料', perm: 'doc_view' },
   {
     group: '系统设置',
     collapsed: true,
@@ -683,6 +703,7 @@ function logout() {
 
 // 岗位（与后端 server/data.js 的 ROLE_LABELS 保持一致；label 即注册表单「归属」的提交值）
 const ROLE_OPTIONS = [
+  { key: 'sales', label: '销售' },
   { key: 'client_manager', label: '客户经理' },
   { key: 'designer', label: '设计师' },
   { key: 'warehouse', label: '库存管理' },
@@ -703,27 +724,82 @@ function roleLabel() {
 }
 
 let lastUnreadAt = 0;
+function setNavBadge(id, n) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = n > 0 ? n : '';
+  el.classList.toggle('hidden', n <= 0);
+}
 async function loadUnread(force) {
   // 短时间内重复切换菜单不再重复拉取通知，force 用于清空/已读后的强制刷新
   if (!force && Date.now() - lastUnreadAt < 5000) return;
   lastUnreadAt = Date.now();
+  // 发货申请 / 发样申请的提醒不再挤在「通知」里，分别显示到对应申请栏目的数字角标
+  const counts = { other: 0, shipping: 0, sample: 0 };
   try {
     const rows = await api('/api/notifications');
-    state.unread = rows.filter((r) => r.fields['已读'] !== '是').length;
-  } catch (_) { state.unread = 0; }
-  const badge = document.getElementById('nav-badge-notify');
-  if (badge) { badge.textContent = state.unread > 0 ? state.unread : ''; badge.classList.toggle('hidden', state.unread <= 0); }
+    rows.forEach((r) => {
+      if (r.fields['已读'] === '是') return;
+      const cat = notificationCategory(r);
+      if (cat === 'sample') counts.sample += 1;
+      else if (cat === 'shipping') counts.shipping += 1;
+      else counts.other += 1;
+    });
+  } catch (_) { /* 通知拉取失败不影响主功能 */ }
+  state.unread = counts.other;
+  state.unreadByCat = counts;
+  setNavBadge('nav-badge-notify', counts.other);
+}
+// 申请栏目的角标：按业务数据统计「待处理」条数（与栏目列表口径一致），不是未读通知数
+let lastPendingAt = 0;
+async function loadPendingCounts(force) {
+  if (!force && Date.now() - lastPendingAt < 5000) return;
+  lastPendingAt = Date.now();
+  try {
+    const [orders, ships, sales] = await Promise.all([
+      api('/api/orders', { timeout: 25000 }).catch(() => []),
+      api('/api/shipping', { timeout: 25000 }).catch(() => []),
+      api('/api/sales-records', { timeout: 25000 }).catch(() => []),
+    ]);
+    const doneNos = new Set((ships || []).filter((r) => r.fields['状态'] === '已完成').map((r) => String(r.fields['申请单号'] || '')));
+    const linkedNos = new Set((orders || []).map((r) => String(r.fields['发货单号'] || '')).filter(Boolean));
+    const shipByNo = new Map((ships || []).map((r) => [String(r.fields['申请单号'] || ''), r]));
+    let shipping = 0;
+    let sample = 0;
+    (orders || []).forEach((r) => {
+      const f = r.fields || {};
+      const st = f['状态'];
+      let pending = st === '待处理' || (st === '已确认' && !doneNos.has(String(f['发货单号'] || '')));
+      // 已发货但合同 / 物流信息没填完：与列表一样保留提醒，计入角标
+      if (!pending && st === '已发货') {
+        const sale = findSalesForOrder(f, sales);
+        const ship = shipByNo.get(String(f['发货单号'] || '')) || null;
+        pending = orderMissingList(sale && sale.fields, ship && ship.fields).length > 0;
+      }
+      if (!pending) return;
+      if (f['订单类型'] === '样品') sample += 1; else shipping += 1;
+    });
+    (ships || []).forEach((r) => {
+      const f = r.fields || {};
+      if (f['状态'] !== '待处理') return;
+      if (linkedNos.has(String(f['申请单号'] || ''))) return;
+      if (f['申请类型'] === '发样') sample += 1; else shipping += 1;
+    });
+    setNavBadge('nav-badge-ship_apply', shipping);
+    setNavBadge('nav-badge-sample_apply', sample);
+  } catch (_) { /* 计数失败不影响页面使用 */ }
 }
 
 function visibleNav() {
-  const keepItem = (i) => (!i.perm || hasPerm(i.perm)) && (!i.permAny || i.permAny.some(hasPerm));
+  const permOk = (x) => (!x.perm || hasPerm(x.perm)) && (!x.permAny || x.permAny.some(hasPerm));
+  const keepItem = permOk;
   return NAV.map((n) => {
-    if (!n.group) return (!n.perm || hasPerm(n.perm)) ? n : null;
+    if (!n.group) return permOk(n) ? n : null;
     // 分组：先看组权限，再按子项权限过滤；子项全无权限则隐藏整组
-    if (n.perm && !hasPerm(n.perm)) return null;
+    if (!permOk(n)) return null;
     if (n.subs) {
       const subs = n.subs.map((s) => {
-        if (s.perm && !hasPerm(s.perm)) return null;
+        if (!permOk(s)) return null;
         const items = s.items.filter(keepItem);
         if (!items.length) return null;
         return Object.assign({}, s, { items });
@@ -735,6 +811,21 @@ function visibleNav() {
     if (!items.length) return null;
     return Object.assign({}, n, { items });
   }).filter(Boolean);
+}
+// 某组权限能解锁哪些栏目（权限管理页「能看到的页面」预览用）
+function navViewsForPerms(perms) {
+  const has = (k) => (perms || []).includes(k);
+  const permOk = (x) => (!x.perm || has(x.perm)) && (!x.permAny || x.permAny.some(has));
+  const out = [];
+  NAV.forEach((n) => {
+    if (!n.group) { if (permOk(n)) out.push(n.label); return; }
+    if (!permOk(n)) return;
+    const items = [];
+    if (n.subs) n.subs.forEach((s) => { if (permOk(s)) s.items.forEach((i) => { if (permOk(i)) items.push(i.label); }); });
+    else (n.items || []).forEach((i) => { if (permOk(i)) items.push(i.label); });
+    items.forEach((label) => out.push(label));
+  });
+  return out;
 }
 // 分组下的全部页面（subs 两级展开）
 function groupItemsOf(n) {
@@ -750,7 +841,10 @@ function makeNavItem(n, isSub) {
   const div = document.createElement('div');
   const activeKey = state.view === 'sales_detail' ? 'stats' : state.view;
   div.className = 'nav-item' + (isSub ? ' sub' : '') + (activeKey === n.key ? ' active' : '');
-  div.innerHTML = esc(n.label) + (n.key === 'notify' ? ' <span id="nav-badge-notify" class="badge-num hidden"></span>' : '');
+  const badgeId = n.key === 'notify' ? 'nav-badge-notify'
+    : n.key === 'ship_apply' ? 'nav-badge-ship_apply'
+      : n.key === 'sample_apply' ? 'nav-badge-sample_apply' : '';
+  div.innerHTML = esc(n.label) + (badgeId ? ` <span id="${badgeId}" class="badge-num hidden"></span>` : '');
   div.onclick = () => { state.view = n.key; renderApp(); };
   return div;
 }
@@ -771,7 +865,24 @@ function renderApp() {
   renderSidebar();
   renderContent();
   loadUnread();
+  loadPendingCounts();
+  startBadgePolling();
   checkSalesPaymentReminders();
+}
+
+// 待办角标定时刷新：停留在页面也能及时看到新申请、待审核、待处理事项
+// 页面可见时每 15 秒刷一次；切回标签页、窗口获得焦点时立即刷新
+let badgeTimer = null;
+function startBadgePolling() {
+  if (badgeTimer) return;
+  const tick = () => {
+    if (!state.token || document.visibilityState !== 'visible') return;
+    loadUnread(true);
+    loadPendingCounts(true);
+  };
+  badgeTimer = setInterval(tick, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+  window.addEventListener('focus', tick);
 }
 
 function renderSidebar() {
@@ -960,22 +1071,27 @@ async function renderSalesStats(c) {
     if (!map.has(key)) map.set(key, { name, supplier, spec, unit, qty: 0, kg: 0, amount: 0, count: 0 });
     const it = map.get(key);
     const qty = Number(f['采购数量']) || 0;
+    const rowKg = src['产品规格'] ? specQty(src['产品规格'], qty) : 0;
+    const amt = Number(f['合同金额']) || 0;
+    const price = Number(f['销售单价']) || 0;
     it.qty += qty;
-    it.kg = round3kg(it.kg + (src['产品规格'] ? specQty(src['产品规格'], qty) : 0));
-    it.amount += Number(f['合同金额']) || 0;
+    it.kg = round3kg(it.kg + rowKg);
+    // 金额口径：合同金额优先，未填时按 销售单价×kg 估算（与汇总统计一致）
+    it.amount += amt > 0 ? amt : (price > 0 ? Math.round(price * rowKg * 100) / 100 : 0);
     it.count += 1;
   }
-  const items = Array.from(map.values()).sort((a, b) => b.kg - a.kg || b.qty - a.qty);
+  const items = Array.from(map.values()).sort((a, b) => b.amount - a.amount || b.kg - a.kg || b.qty - a.qty);
   const totalAmount = items.reduce((s, x) => s + x.amount, 0);
   const totalKg = round3kg(items.reduce((s, x) => s + x.kg, 0));
   document.getElementById('sales-stats-summary').textContent = `${month} 共 ${list.length} 笔销售，合计金额 ${fmtNum(totalAmount)} 元，合计 ${fmtNum(totalKg)}kg`;
   const body = document.getElementById('sales-stats-body');
   if (!items.length) { body.innerHTML = '<div class="empty">该月暂无销售记录</div>'; return; }
-  let html = '<table><thead><tr><th>产品名称</th><th>供应商名称</th><th>规格</th><th>单位</th><th>数量</th><th>折合(kg)</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>产品名称</th><th>供应商名称</th><th>规格</th><th>单位</th><th class="num">数量</th><th class="num">折合(kg)</th><th class="num">销售单价(元/kg)</th><th class="num">销售金额(元)</th></tr></thead><tbody>';
   for (const it of items) {
-    html += `<tr><td>${esc(it.name)}</td><td>${esc(it.supplier || '—')}</td><td>${esc(it.spec || '—')}</td><td>${esc(it.unit || '—')}</td><td>${fmtNum(it.qty)}</td><td>${fmtNum(it.kg)}</td></tr>`;
+    const price = it.kg > 0 ? Math.round((it.amount / it.kg) * 100) / 100 : 0;
+    html += `<tr><td>${esc(it.name)}</td><td>${esc(it.supplier || '—')}</td><td>${esc(it.spec || '—')}</td><td>${esc(it.unit || '—')}</td><td class="num">${fmtNum(it.qty)}</td><td class="num">${fmtNum(it.kg)}</td><td class="num">${price > 0 ? fmtNum(price) : '—'}</td><td class="num">${fmtNum(it.amount)}</td></tr>`;
   }
-  html += `<tr><td><strong>合计</strong></td><td colspan="3" class="muted">共 ${list.length} 笔销售（数量按包装分列，合计按 kg 汇总）</td><td class="muted">—</td><td><strong>${fmtNum(totalKg)}</strong></td></tr>`;
+  html += `<tr><td><strong>合计</strong></td><td colspan="3" class="muted">共 ${list.length} 笔销售（数量按包装分列，合计按 kg 汇总）</td><td class="num muted">—</td><td class="num"><strong>${fmtNum(totalKg)}</strong></td><td class="num muted">—</td><td class="num"><strong>${fmtNum(totalAmount)}</strong></td></tr>`;
   html += '</tbody></table>';
   body.innerHTML = html;
 }
@@ -1046,7 +1162,7 @@ async function renderSalesRecords(c) {
     document.getElementById('sales-summary').textContent = `共 ${rows.length} 条，待处理 ${pending} 条；当前显示 ${list.length} 条`;
     const box = document.getElementById('sales-list');
     if (!list.length) { box.innerHTML = '<div class="empty">暂无销售事项</div>'; return; }
-    let html = '<table><thead><tr><th>状态</th><th>出库日期</th><th>仓库</th><th>采购产品名称</th><th>采购数量</th><th>客户名称</th><th>合同金额(元)</th><th>付款方式</th><th>付款日期</th><th>采购协议</th><th>操作</th></tr></thead><tbody>';
+    let html = '<table><thead><tr><th>状态</th><th>出库日期</th><th>仓库</th><th>采购产品名称</th><th>采购数量</th><th>客户名称</th><th>合同金额(元)</th><th>销售单价(元/kg)</th><th>付款方式</th><th>付款日期</th><th>采购协议</th><th>操作</th></tr></thead><tbody>';
     const page = takeRows('sales_records', list);
     for (const r of page.list) {
       const f = r.fields;
@@ -1059,10 +1175,11 @@ async function renderSalesRecords(c) {
         + `<td>${esc(f['出库日期'] || '')}</td><td>${esc(f['仓库'] || '')}</td>`
         + `<td>${esc(f['采购产品名称'] || '')}</td><td>${qtyWithUnit(Number(f['采购数量']) || 0, f['数量单位'])}</td>`
         + `<td>${esc(f['客户名称'] || '待处理中填写')}</td><td>${fmtNum(Number(f['合同金额']) || 0)}</td>`
+        + `<td>${Number(f['销售单价']) > 0 ? fmtNum(Number(f['销售单价'])) : '<span class="muted">—</span>'}</td>`
         + `<td>${esc(f['付款方式'] || '—')}</td><td${dueSoon ? ' class="due-soon"' : ''}>${esc(pd || '—')}${dueSoon ? '（临近）' : ''}</td>`
         + `<td>${esc(f['协议文件名'] || '未上传')}</td>`
         + `<td class="actions"><button type="button" class="mini" data-sale-detail="${r.record_id}">详情</button></td></tr>`;
-      html += `<tr class="detail-row hidden" id="sale-detail-${r.record_id}"><td colspan="11">`
+      html += `<tr class="detail-row hidden" id="sale-detail-${r.record_id}"><td colspan="12">`
         + `收货信息：${esc(f['收货信息'] || '—')}　｜　备注：${esc(remark || '—')}　｜　记录时间：${esc(f['创建时间'] || '—')}`
         + `${st === '已登记' ? '' : '　｜　<strong>该笔销售尚未处理，请前往「待处理发货需求」处理对应采购订单并填写销售信息</strong>'}`
         + '</td></tr>';
@@ -1124,8 +1241,10 @@ async function renderTableModule(c, cfg) {
   } : null;
   const filterBar = ids ? dateFilterBarHtml(ids, true) : '';
   const searchId = `search-${view}`;
+  // 是否可写：只读权限（如「库存与出入库（只读）」）不渲染录入表单与增删改按钮
+  const canWrite = !cfg.writePerm || hasPerm(cfg.writePerm);
   c.innerHTML = `<h2>${cfg.title}</h2>
-    <div class="card"><div id="form-${view}"></div></div>
+    <div class="card"><div id="form-${view}">${canWrite ? '' : '<div class="muted">只读查看：你的权限仅能查看本页数据，不能新增、修改或删除记录。如需录入，请联系管理员开通对应仓储编辑权限。</div>'}</div></div>
     <div class="card">${filterBar}
       <div class="audit-filter"><input type="search" id="${searchId}" class="search-input" placeholder="模糊搜索：货柜号 / 产品名称 / 批次号 / 供应商 / 规格 / 备注（多个关键词用空格分隔）" /></div>
       <div id="list-${view}" class="muted">加载中…</div></div>`;
@@ -1173,7 +1292,7 @@ async function renderTableModule(c, cfg) {
       remainCtx.byLoose[loose].keys.add(bk);
     });
   }
-  renderForm(cfg, rows, stockRows);
+  if (canWrite) renderForm(cfg, rows, stockRows);
 
   // 「查看对象」候选：从记录里的产品 / 批次 / 货柜 / 供应商 / 收货方 / 仓库去重汇总
   const OBJ_FIELDS = ['产品名称', '批次号', '货柜号', '供应商', '收货方', '收货人', '仓库'];
@@ -1228,7 +1347,7 @@ async function renderTableModule(c, cfg) {
           ? `${objLabel ? objLabel + '，' : ''}已筛选 ${st.selectedDate}，显示 ${shown.length} / ${rows.length} 条`
           : `${objLabel ? objLabel + '，' : ''}共 ${shown.length} / ${rows.length} 条记录（全部日期）`);
     }
-    renderList(cfg, shown, remainCtx);
+    renderList(cfg, shown, remainCtx, !canWrite);
   }
   if (ids) bindDateFilter(ids, (v) => { st.selectedDate = v; renderListLocal(); });
   if (ids) {
@@ -2033,7 +2152,7 @@ function computeMerge(rows, keys) {
   }
   return res;
 }
-function renderList(cfg, rows, remainCtx) {
+function renderList(cfg, rows, remainCtx, readOnly) {
   const box = document.getElementById(`list-${state.view}`);
   if (!rows.length) { box.innerHTML = '<div class="empty">暂无数据</div>'; return; }
   let dataRows = sortRowsByDateDesc(rows.slice(), cfg);
@@ -2042,7 +2161,8 @@ function renderList(cfg, rows, remainCtx) {
   let html = '<table><thead><tr>';
   for (const f of cfg.fields) if (!f.hideInList) html += `<th${f.type === 'number' || f.type === 'calc' ? ' class="num"' : ''}>${f.label}</th>`;
   if (remainCtx) html += '<th class="num">剩余数量</th>';
-  html += '<th>操作</th></tr></thead><tbody>';
+  if (!readOnly) html += '<th>操作</th>';
+  html += '</tr></thead><tbody>';
   // 剩余数量按「批次 + 该行单包装kg」分组：批次键已含供应商，同批次不同包装（袋/包）分别换算显示，不同供应商不合并
   const remainRowKey = (rr) => `${outBatchKey(rr.fields, remainCtx.withWarehouse)}||${String(round3kg(specKgPerUnit(rr.fields['产品规格'])))}`;
   dataRows.forEach((r, idx) => {
@@ -2069,7 +2189,8 @@ function renderList(cfg, rows, remainCtx) {
         html += `<td class="remain"${span > 1 ? ` rowspan="${span}"` : ''}>${esc(remainTextOfRow(r.fields, remainCtx))}</td>`;
       }
     }
-    html += `<td class="actions"><button class="mini" data-edit="${r.record_id}">编辑</button><button class="mini danger" data-del="${r.record_id}">删除</button></td></tr>`;
+    if (!readOnly) html += `<td class="actions"><button class="mini" data-edit="${r.record_id}">编辑</button><button class="mini danger" data-del="${r.record_id}">删除</button></td></tr>`;
+    else html += '</tr>';
   });
   html += '</tbody></table>';
   box.innerHTML = html;
@@ -2096,6 +2217,7 @@ function renderPickup(c) {
   return renderTableModule(c, {
     title: '出库申请及记录',
     api: '/api/pickup',
+    writePerm: 'pickup',
     remain: 'product',
     remainApi: '/api/bonded-stock',
     dateField: '出库日期',
@@ -2108,6 +2230,7 @@ function renderPickup(c) {
       { key: '收货方', label: '收货方', type: 'dictfree' },
       { key: '用途', label: '用途', type: 'combo', options: ['销售', '生产', '样品'] },
       { key: '收货信息', label: '收货信息', type: 'text' },
+      { key: '运输费', label: '运输费(元)', type: 'number' },
       { key: '备注', label: '备注', type: 'text' },
     ],
     autoFields: () => ({ 出库日期: dfEnsure(state.view).selectedDate || todayStr(), 货物来源: '保税仓' }),
@@ -2174,7 +2297,7 @@ function mountRegisterForm(container, defaultName, onSuccess, endpoint) {
     <label>操作单位<input name="操作单位" type="text" required /></label>
     <label>操作人姓名<input name="操作人姓名" type="text" value="${esc(defaultName || '')}" required /></label>
     <label>联系电话（登录账号）<input name="联系电话" type="text" required placeholder="将作为登录账号" /></label>
-    <label>邮箱（找回密码用）<input name="邮箱" type="email" required placeholder="用于接收找回验证码" /></label>
+    <label>邮箱（选填）<input name="邮箱" type="email" placeholder="选填，可后续补充；填了才能自助找回密码" /></label>
     <label>设置登录密码<input name="密码" type="password" required placeholder="至少 6 位" /></label>
     <label>归属<select name="归属" required>${AFFILIATION_OPTIONS.map((r) => `<option value="${r.label}">${r.label}</option>`).join('')}</select></label>
   </form>
@@ -2187,13 +2310,14 @@ function mountRegisterForm(container, defaultName, onSuccess, endpoint) {
     const body = {};
     ['操作单位', '操作人姓名', '联系电话', '邮箱', '密码', '归属'].forEach((k) => { body[k] = f.querySelector(`[name="${k}"]`).value; });
     if (!body['操作单位'] || !body['操作人姓名'] || !body['联系电话']) { errEl.textContent = '请完整填写信息'; return; }
-    if (!body['邮箱']) { errEl.textContent = '请填写邮箱（用于找回密码）'; return; }
+    if (!body['邮箱']) delete body['邮箱'];
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body['邮箱'])) { errEl.textContent = '邮箱格式不正确（也可以留空，之后再补）'; return; }
     if (!body['密码'] || body['密码'].length < 6) { errEl.textContent = '密码至少 6 位'; return; }
     try { await api(url, { method: 'POST', body }); f.reset(); if (onSuccess) onSuccess(); } catch (e) { errEl.textContent = e.message; }
   };
 }
 function renderRegister(c) {
-  c.innerHTML = `<h2>代注册新操作员</h2><div class="card"><p class="muted">为新操作员填写信息并提交，由拥有「注册审批」权限的管理员审批通过后自动开通账号（登录名为联系电话）。</p><div id="reg-form-host"></div></div>`;
+  c.innerHTML = `<h2>代注册新操作员</h2><div class="card"><p class="muted">为新操作员填写信息并提交，由拥有「注册审批」权限的管理员审批通过后自动开通账号（登录名为联系电话）。邮箱可选填，审批前后都可以补，未填邮箱的账号不能用邮箱自助找回密码。</p><div id="reg-form-host"></div></div>`;
   mountRegisterForm(document.getElementById('reg-form-host'), state.user.display_name, () => { toast('已提交，等待管理员审批'); renderContent(); });
 }
 
@@ -2209,7 +2333,7 @@ async function renderRegistrations(c) {
   for (const r of rows) {
     const f = r.fields;
     const pending = f['状态'] === '待审批';
-    html += `<tr><td>${esc(f['申请时间'])}</td><td>${esc(f['操作单位'])}</td><td>${esc(f['操作人姓名'])}</td><td>${esc(f['联系电话'])}</td><td>${esc(f['邮箱'])}</td><td>${esc(f['归属'])}</td><td><span class="badge">${esc(f['状态'])}</span></td><td>${esc(f['审批人'])}</td><td class="actions">`;
+    html += `<tr><td>${esc(f['申请时间'])}</td><td>${esc(f['操作单位'])}</td><td>${esc(f['操作人姓名'])}</td><td>${esc(f['联系电话'])}</td><td>${f['邮箱'] ? esc(f['邮箱']) : '<span class="muted">未填</span>'}</td><td>${esc(f['归属'])}</td><td><span class="badge">${esc(f['状态'])}</span></td><td>${esc(f['审批人'])}</td><td class="actions">`;
     if (pending) html += `<button class="mini" data-approve="${r.record_id}">通过</button><button class="mini danger" data-reject="${r.record_id}">拒绝</button>`;
     html += '</td></tr>';
   }
@@ -2229,12 +2353,74 @@ async function renderRegistrations(c) {
   });
 }
 
-// ---------- 权限勾选组件 ----------
-function permGroupHtml(selected) {
-  return PERMISSIONS.map((p) => `<label class="perm-item"><input type="checkbox" value="${p.key}" ${selected.includes(p.key) ? 'checked' : ''}/> ${p.label}</label>`).join('');
+// ---------- 权限勾选组件：按业务分组 + 说明 + 风险标记 + 栏目预览 ----------
+const PERM_RISK_TEXT = { high: '高权限：会影响总账 / 全公司数据 / 账号安全', mid: '可写：会修改业务数据' };
+function permPanelHtml(selected, prefix) {
+  const sel = selected || [];
+  const groups = PERM_GROUPS.map((g) => {
+    const items = PERMISSIONS.filter((p) => p.group === g);
+    if (!items.length) return '';
+    const cards = items.map((p) => {
+      const on = sel.includes(p.key);
+      const badge = p.risk === 'high' ? '<span class="perm-badge risk-high">高权限</span>' : (p.risk === 'mid' ? '<span class="perm-badge risk-mid">可写</span>' : '');
+      return `<label class="perm-card${p.risk === 'high' ? ' risk-high' : ''}">
+        <input type="checkbox" data-perm-key="${p.key}" ${on ? 'checked' : ''} />
+        <span class="perm-card-body">
+          <span class="perm-card-title">${esc(p.label)}${badge}</span>
+          <span class="perm-card-desc">${esc(p.desc || '')}</span>
+        </span>
+      </label>`;
+    }).join('');
+    return `<div class="perm-group"><div class="perm-group-head">${esc(g)}</div><div class="perm-group-items">${cards}</div></div>`;
+  }).join('');
+  return `<div class="perm-toolbar">
+      <label>岗位模板<select data-perm-template="${prefix}">${PERM_TEMPLATES.map((t) => `<option value="${t.key}">${esc(t.label)}</option>`).join('')}</select></label>
+      <button type="button" class="mini" data-perm-apply="${prefix}">套用模板</button>
+      <button type="button" class="mini" data-perm-none="${prefix}">全部清空</button>
+      <span class="perm-hint" data-perm-hint="${prefix}"></span>
+    </div>
+    <div class="perm-groups" data-perm-root="${prefix}">${groups}</div>
+    <div class="perm-views"><div class="perm-views-head">保存后该账号能看到的栏目 <span data-perm-view-count="${prefix}"></span></div><div class="perm-views-list" data-perm-views="${prefix}"></div></div>`;
 }
 function readPermGroup(container) {
-  return Array.from(container.querySelectorAll('input[type=checkbox]:checked')).map((c) => c.value);
+  if (!container) return [];
+  return Array.from(container.querySelectorAll('input[data-perm-key]:checked')).map((c) => c.dataset.permKey);
+}
+// 绑定模板套用、清空与实时预览
+function bindPermPanel(root, prefix) {
+  if (!root) return;
+  const groupsBox = root.querySelector(`[data-perm-root="${prefix}"]`);
+  const viewsBox = root.querySelector(`[data-perm-views="${prefix}"]`);
+  const viewCount = root.querySelector(`[data-perm-view-count="${prefix}"]`);
+  const hint = root.querySelector(`[data-perm-hint="${prefix}"]`);
+  if (!groupsBox) return;
+  const boxes = () => Array.from(groupsBox.querySelectorAll('input[data-perm-key]'));
+  const refresh = () => {
+    const perms = readPermGroup(groupsBox);
+    const views = navViewsForPerms(perms);
+    if (viewsBox) viewsBox.innerHTML = views.length ? views.map((v) => `<span class="perm-view-chip">${esc(v)}</span>`).join('') : '<span class="muted">无（该账号登录后看不到任何业务栏目）</span>';
+    if (viewCount) viewCount.textContent = `（${views.length} 个）`;
+    const high = perms.filter((k) => (PERMISSIONS.find((p) => p.key === k) || {}).risk === 'high').length;
+    if (hint) hint.textContent = high ? `已勾选 ${high} 个高权限项，请确认确实需要` : (perms.length ? `已勾选 ${perms.length} 项` : '尚未勾选任何权限');
+    if (hint) hint.className = `perm-hint${high ? ' warn' : ''}`;
+    const stat = root.querySelector(`[data-perm-stat="${prefix}"]`);
+    if (stat) stat.textContent = `${perms.length} 项权限 · 可见 ${views.length} 个栏目`;
+  };
+  boxes().forEach((b) => { b.onchange = refresh; });
+  const applyBtn = root.querySelector(`[data-perm-apply="${prefix}"]`);
+  const tplSel = root.querySelector(`[data-perm-template="${prefix}"]`);
+  if (applyBtn && tplSel) {
+    applyBtn.onclick = () => {
+      const tpl = PERM_TEMPLATES.find((t) => t.key === tplSel.value);
+      if (!tpl) return;
+      const set = new Set(tpl.perms);
+      boxes().forEach((b) => { b.checked = set.has(b.dataset.permKey); });
+      refresh();
+    };
+  }
+  const noneBtn = root.querySelector(`[data-perm-none="${prefix}"]`);
+  if (noneBtn) noneBtn.onclick = () => { boxes().forEach((b) => { b.checked = false; }); refresh(); };
+  refresh();
 }
 
 // ---------- 用户管理 ----------
@@ -2255,7 +2441,7 @@ function renderUserForm(rows) {
     <form id="user-form-el" class="form-grid">
       <label>用户名（登录名）<input name="用户名" type="text" value="${esc(f['用户名'] || '')}" ${editing && editing.is_super ? 'disabled' : ''} /></label>
       <label>显示名<input name="显示名" type="text" value="${esc(f['显示名'] || '')}" /></label>
-      <label>邮箱<input name="邮箱" type="email" value="${esc(f['邮箱'] || '')}" placeholder="用于找回密码" /></label>
+      <label>邮箱（选填）<input name="邮箱" type="email" value="${esc(f['邮箱'] || '')}" placeholder="选填，可后续补充；用于找回密码" /></label>
       <label>岗位<select name="角色" ${editing && editing.is_super ? 'disabled' : ''}>${ROLE_OPTIONS.map((r) => `<option value="${r.key}" ${curRole === r.key ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
       <label>${editing ? '重设密码（留空不改）' : '登录密码'}<input name="密码" type="password" placeholder="${editing ? '留空则不修改' : '至少 6 位'}" /></label>
     </form>
@@ -2264,10 +2450,11 @@ function renderUserForm(rows) {
     if (editing.is_super) {
       html += `<div class="perm-block"><div style="font-weight:600;margin:10px 0 6px">权限</div><div class="muted">该账号为超级管理员，默认拥有全部权限，不可修改。</div></div>`;
     } else {
-      html += `<div class="perm-block"><div style="font-weight:600;margin:10px 0 6px">权限勾选</div><div class="perm-grid" id="user-perm-group">${permGroupHtml(editing.perms || [])}</div><div class="form-actions"><button class="btn btn-primary" id="user-perm-save">保存权限</button></div></div>`;
+      html += `<div class="perm-block"><div class="perm-block-head">权限勾选 <span class="muted">先套用岗位模板，再按需增减</span></div><div id="user-perm-panel">${permPanelHtml(editing.perms || [], 'user')}</div><div class="form-actions"><button class="btn btn-primary" id="user-perm-save">保存权限</button></div></div>`;
     }
   }
   box.innerHTML = html;
+  bindPermPanel(document.getElementById('user-perm-panel'), 'user');
   document.getElementById('user-save').onclick = async () => {
     const form = document.getElementById('user-form-el');
     const body = {
@@ -2290,7 +2477,7 @@ function renderUserForm(rows) {
   if (cancel) cancel.onclick = () => { state.userEditing = null; renderContent(); };
   const permSave = document.getElementById('user-perm-save');
   if (permSave) permSave.onclick = async () => {
-    const perms = readPermGroup(document.getElementById('user-perm-group'));
+    const perms = readPermGroup(document.getElementById('user-perm-panel'));
     try { await api(`/api/users/${editingId}/perms`, { method: 'PUT', body: { perms } }); toast('权限已保存'); renderUsers(document.getElementById('content')); } catch (e) { toast(e.message, true); }
   };
 }
@@ -2302,7 +2489,7 @@ function renderUserList(rows) {
     const f = r.fields;
     const isSelf = state.user && f['用户名'] === state.user.username;
     const roleTxt = roleTextOf(f['角色'], r.is_super);
-    html += `<tr><td>${esc(f['用户名'])}</td><td>${esc(f['显示名'])}</td><td><span class="badge">${roleTxt}</span></td><td>${esc(f['邮箱'])}</td><td class="actions"><button class="mini" data-edit="${r.record_id}">编辑 / 权限</button>`;
+    html += `<tr><td>${esc(f['用户名'])}</td><td>${esc(f['显示名'])}</td><td><span class="badge">${roleTxt}</span></td><td>${f['邮箱'] ? esc(f['邮箱']) : '<span class="muted">未填</span>'}</td><td class="actions"><button class="mini" data-edit="${r.record_id}">编辑 / 权限</button>`;
     if (!isSelf && !r.is_super) html += `<button class="mini danger" data-del="${r.record_id}">删除</button>`;
     else html += '<span class="muted">' + (r.is_super ? '超管' : '当前账号') + '</span>';
     html += '</td></tr>';
@@ -2312,15 +2499,29 @@ function renderUserList(rows) {
   box.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => { state.userEditing = b.dataset.edit; renderContent(); }; });
   box.querySelectorAll('[data-del]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm('确认删除该账号？此操作不可恢复。')) return;
-      try { await api(`/api/users/${b.dataset.del}`, { method: 'DELETE' }); toast('已删除'); renderContent(); } catch (e) { toast(e.message, true); }
+      if (!confirm('确认删除该账号？此操作不可恢复。\n该账号名下的客户会自动转交给当前登录的管理员账号（备注里会写明原建档人）。')) return;
+      try {
+        const r = await api(`/api/users/${b.dataset.del}`, { method: 'DELETE' });
+        toast(r && r.customersMoved ? `已删除，${r.customersMoved} 个客户已转交给你` : '已删除');
+        renderContent();
+      } catch (e) { toast(e.message, true); }
     };
   });
 }
 
 // ---------- 权限管理 ----------
 async function renderPerms(c) {
-  c.innerHTML = `<h2>权限管理</h2><p class="muted" style="margin:0 0 12px">勾选决定各岗位操作员的权限，保存后即时生效。超级管理员默认拥有全部权限，不在下列可编辑范围。</p><div id="perms-body" class="muted">加载中…</div>`;
+  c.innerHTML = `<h2>权限管理</h2>
+    <div class="card perm-intro">
+      <div class="perm-intro-title">给谁开什么权限，看这三条就够了</div>
+      <ol class="perm-intro-list">
+        <li><b>先套模板：</b>每张卡上方选「岗位模板」再点套用，等于给这个岗位一套常用组合，之后按需增减。</li>
+        <li><b>看清后果：</b>每项下面写了勾上之后能做什么。带 <span class="perm-badge risk-high">高权限</span> 的项会改动库存总账、看到全公司数据或管理账号，谨慎勾选。</li>
+        <li><b>保存即生效：</b>保存后对方刷新页面就按新权限显示，未勾的栏目和接口都不可用。</li>
+      </ol>
+      <div class="perm-tip"><b>给普通销售人员的推荐组合：</b>销售记录（查看与补填）＋ 待处理发货需求 ＋ 发货与发样 ＋ 客户与跟进（查看/编辑）＋ 产品资料（查看）＋ 库存与出入库（只读）。<b>不要</b>勾保税仓/上海仓「可增删改」、汇总统计（全公司）、操作日志、权限管理、用户管理。</div>
+    </div>
+    <div id="perms-body" class="muted">加载中…</div>`;
   let rows = [];
   try { rows = await api('/api/users'); } catch (e) { toast(e.message, true); }
   const box = document.getElementById('perms-body');
@@ -2328,22 +2529,35 @@ async function renderPerms(c) {
   box.innerHTML = '';
   rows.forEach((r) => {
     const card = document.createElement('div');
-    card.className = 'card';
+    card.className = 'card perm-user-card';
     const roleTxt = roleTextOf(r.fields['角色'], r.is_super);
-    let inner = `<div style="font-weight:600;margin-bottom:8px">${esc(r.fields['显示名'] || r.fields['用户名'])} <span class="muted">（${esc(r.fields['用户名'])} · ${roleTxt}）</span></div>`;
+    const prefix = `p${r.record_id}`;
+    const name = `${esc(r.fields['显示名'] || r.fields['用户名'])} <span class="muted">（${esc(r.fields['用户名'])} · ${esc(roleTxt)}）</span>`;
+    // 默认收缩：只显示账号与概况，点开才展示权限细节
+    let inner = `<details class="perm-user"><summary class="perm-user-summary">
+        <span class="perm-user-name">${name}</span>
+        <span class="perm-user-stat" data-perm-stat="${prefix}">${r.is_super ? '超级管理员 · 全部权限' : ''}</span>
+      </summary><div class="perm-user-body">`;
     if (r.is_super) {
-      inner += '<div class="muted">超级管理员，拥有全部权限。</div>';
+      inner += '<div class="muted">超级管理员，默认拥有全部权限，不可修改。</div>';
     } else {
-      inner += `<div class="perm-grid" id="perm-group-${r.record_id}">${permGroupHtml(r.perms || [])}</div><div class="form-actions"><button class="btn btn-primary" data-save="${r.record_id}">保存</button></div>`;
+      inner += `${permPanelHtml(r.perms || [], prefix)}<div class="form-actions"><button class="btn btn-primary" data-save="${r.record_id}" data-prefix="${prefix}">保存该账号权限</button></div>`;
     }
+    inner += '</div></details>';
     card.innerHTML = inner;
     box.appendChild(card);
+    if (!r.is_super) bindPermPanel(card, prefix);
   });
   box.querySelectorAll('[data-save]').forEach((b) => {
     b.onclick = async () => {
       const id = b.dataset.save;
-      const perms = readPermGroup(document.getElementById(`perm-group-${id}`));
-      try { await api(`/api/users/${id}/perms`, { method: 'PUT', body: { perms } }); toast('权限已保存'); } catch (e) { toast(e.message, true); }
+      const prefix = b.dataset.prefix;
+      const wrap = b.closest('.perm-user-card');
+      const perms = readPermGroup(wrap.querySelector(`[data-perm-root="${prefix}"]`));
+      try {
+        await api(`/api/users/${id}/perms`, { method: 'PUT', body: { perms } });
+        toast(`权限已保存，该账号刷新后生效（可见 ${navViewsForPerms(perms).length} 个栏目）`);
+      } catch (e) { toast(e.message, true); }
     };
   });
 }
@@ -2378,6 +2592,7 @@ function processPanelHtml(kind, id, isSample, salesRec, shipRec, orderFields) {
     <div class="form-grid">
       <label>客户名称<input name="客户名称" type="text" value="${esc(sf['客户名称'] || '')}" placeholder="可先留空，提交后红字提醒补填" /></label>
       <label>合同金额（元）<input name="合同金额" type="number" min="0" step="0.01" value="${esc(sf['合同金额'] || '')}" /></label>
+      <label>销售单价（元/kg）<input name="销售单价" type="number" min="0" step="0.01" value="${esc(sf['销售单价'] || '')}" /><span class="muted">选填；未填合同金额时按 单价×kg 估算收入</span></label>
       <label class="sales-col-span">收货信息<input name="收货信息" type="text" value="${esc(sf['收货信息'] || '')}" placeholder="地址 / 联系人 / 电话" /></label>
       <label>付款方式<select name="付款方式" data-sales-pay><option value="">请选择</option><option value="付款发货" ${pay === '付款发货' ? 'selected' : ''}>付款发货</option><option value="周期结算" ${pay === '周期结算' ? 'selected' : ''}>周期结算</option></select></label>
       <label data-sales-date-wrap${pay === '付款发货' ? ' class="hidden"' : ''}>付款日期<input name="付款日期" type="date" value="${esc(sf['付款日期'] || '')}" /><span class="muted">周期结算可不填，后续补齐；填写后付款日前 3 天提醒</span></label>
@@ -2728,6 +2943,7 @@ function bindProcessPanels(box, reload) {
             客户名称: body['客户名称'] || '',
             收货信息: body['收货信息'] || '',
             合同金额: Number(body['合同金额']) || 0,
+            销售单价: Number(body['销售单价']) || 0,
             付款方式: pay,
             付款日期: pay === '周期结算' ? body['付款日期'] : '',
             备注: origRemark,
@@ -2894,7 +3110,7 @@ function renderDemandTable(box, orders, ships, isSample, reload, sales) {
           <td><b>${esc(f['品牌公司'] || '—')}</b><div class="muted" style="font-size:12px">${contact || '<span class="muted">未填写联系人</span>'}</div></td>
           <td class="addr">${esc(prod)}${f['用途'] ? `<div class="muted" style="font-size:11px">用途：${esc(f['用途'])}</div>` : ''}</td>
           <td class="addr addr-wide">${f['收货地址'] ? esc(f['收货地址']) : '<span class="err">未填写收货地址</span>'}</td>
-          <td>${esc(f['服务销售经理'] || '—')}</td>
+          <td>${f['服务销售经理'] ? esc(f['服务销售经理']) : '<span class="muted">未填（不自动建档）</span>'}</td>
           <td class="actions">${controls}</td>
         </tr>`;
       } else {
@@ -2950,7 +3166,14 @@ async function renderShipApply(c) {
   c.innerHTML = `<h2>待处理发货需求</h2>
     <p class="muted" style="margin:0 0 12px">订单的填写与编辑都在本页完成：点「处理订单」展开发货申请，填写客户、合同、付款与物流信息后提交。信息可以先留空提交，订单会继续留在本页并以红字标注缺少项，点「继续填写」可随时补全；全部填完后自动转入发货历史记录。</p>
     <div class="card"><div id="ship-demand-body" class="muted">加载中…</div></div>`;
-  const reload = () => renderShipApply(c);
+  const reload = () => { loadPendingCounts(true); renderShipApply(c); };
+  // 进入本栏目即视为已查看：未读发货通知标记为已读，导航上的待处理数字随之减少
+  api('/api/notifications').then((rows) => {
+    const unread = rows.filter((r) => notificationCategory(r) === 'shipping' && r.fields['已读'] !== '是');
+    if (!unread.length) return;
+    Promise.all(unread.map((r) => api(`/api/notifications/${r.record_id}/read`, { method: 'POST' }).catch(() => {})))
+      .then(() => { loadUnread(true); loadPendingCounts(true); }).catch(() => {});
+  }).catch(() => {});
   const [oRes, sRes, salesRes] = await Promise.allSettled([
     canHandle ? api('/api/orders', { timeout: 25000 }) : Promise.resolve([]),
     api('/api/shipping', { timeout: 25000 }),
@@ -3093,7 +3316,7 @@ function shipDetailText(f) {
 // ---------- 发货历史记录 ----------
 async function renderShipHandle(c) {
   const reload = () => renderShipHandle(c);
-  c.innerHTML = `<h2>发货历史记录</h2><p class="muted" style="margin:0 0 12px">仅保留已完成的货物发货记录，发样历史请在「样品发货管理」查看。物流信息有缺项时以红字标注「待完善」，点「补充填写」可随时补全。</p>
+  c.innerHTML = `<h2>发货历史记录</h2><p class="muted" style="margin:0 0 12px">仅保留已完成的货物发货记录，发样历史请在「样品明细」查看。物流信息有缺项时以红字标注「待完善」，点「补充填写」可随时补全。</p>
     <div class="card"><div id="handle-list" class="muted">加载中…</div></div>
     <div id="orders-embed"></div>`;
   try {
@@ -3108,12 +3331,16 @@ async function renderShipHandle(c) {
 
 // ---------- 通知中心 ----------
 async function renderNotify(c) {
-  c.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2>通知</h2><button type="button" class="btn btn-ghost" id="clear-notify">清空通知</button></div><div id="notify-body" class="muted">加载中…</div>`;
+  c.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2>通知</h2><button type="button" class="btn btn-ghost" id="clear-notify">清空通知</button></div>
+    <p class="muted" style="margin:0 0 12px">发货申请与发样申请的提醒已移到对应栏目：侧边栏「待处理发货需求」「发样申请」上会显示待处理数字，进入栏目即清掉提醒。本页只保留其他系统通知。</p>
+    <div id="notify-body" class="muted">加载中…</div>`;
   const reload = () => renderNotify(c);
-  bindClearButton('clear-notify', '', reload);
+  // 只清空「其他通知」，不会误删发货 / 发样申请提醒
+  bindClearButton('clear-notify', 'other', reload);
   try {
     const rows = await api('/api/notifications');
-    renderNotificationCards(document.getElementById('notify-body'), rows, reload, '暂无通知');
+    const own = rows.filter((r) => !['sample', 'shipping'].includes(notificationCategory(r)));
+    renderNotificationCards(document.getElementById('notify-body'), own, reload, '暂无通知');
   } catch (e) { document.getElementById('notify-body').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   loadUnread();
 }
@@ -3124,6 +3351,265 @@ function curMonthKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 function curYearKey() { return String(new Date().getFullYear()); }
+// 上一个自然月（YYYY-MM → YYYY-MM）
+function prevMonthKey(m) {
+  const [y, mm] = String(m || '').split('-').map(Number);
+  if (!y || !mm) return '';
+  const d = new Date(y, mm - 1, 1);
+  d.setMonth(d.getMonth() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+// 净增长与环比：净增长 = 本期 − 上期；环比 = 净增长 ÷ 上期 × 100%（上期为 0 时不可计算）
+function momCalc(cur, prev) {
+  const c = Number(cur) || 0;
+  const pv = Number(prev) || 0;
+  const net = Math.round((c - pv) * 100) / 100;
+  return { cur: c, prev: pv, net, pct: pv > 0 ? Math.round((net / pv) * 1000) / 10 : null };
+}
+// 销售金额合计：销售汇总按客户返回「金额」，这里直接求和用于环比
+function salesAmountOf(s) {
+  if (!s || !s.客户) return 0;
+  return Math.round(s.客户.reduce((n, cu) => n + (Number(cu.金额) || 0), 0) * 100) / 100;
+}
+// 环比结论：统一成结构化对象，页面与导出长图共用同一口径
+// applicable=false 时 text 说明原因（范围不适用 / 上月无数据 / 取数失败）
+function momInfoOf(cur, prev, unit, prevLabel, metricLabel) {
+  const base = { applicable: false, kind: 'flat', unit, prevLabel, metricLabel, cur: Number(cur) || 0, prev: Number(prev) || 0, net: 0, pct: null };
+  if (!prevLabel) return { ...base, text: `${metricLabel}的净增长与环比按「按月」统计，切换统计范围后可查看。` };
+  if (prev == null) return { ...base, text: `上月（${prevLabel}）数据获取失败，暂无法计算${metricLabel}环比。` };
+  const m = momCalc(cur, prev);
+  if (m.pct === null) return { ...base, text: `上月（${prevLabel}）无数据，${metricLabel}环比不适用。` };
+  return {
+    ...base,
+    applicable: true,
+    kind: m.net > 0 ? 'up' : m.net < 0 ? 'down' : 'flat',
+    cur: m.cur,
+    prev: m.prev,
+    net: m.net,
+    pct: m.pct,
+  };
+}
+// 产品维度增长：按「产品名称 + 供应商」合并本月/上月的销量(kg)、收入(元)与单数
+function productGrowthOf(cur, prev) {
+  const map = new Map();
+  const keyOf = (p) => `${String(p.产品名称 || '').trim()}||${String(p.供应商 || '').trim()}`;
+  const add = (list, isPrev) => (list || []).forEach((p) => {
+    const k = keyOf(p);
+    if (!map.has(k)) map.set(k, { name: p.产品名称, sup: p.供应商, curKg: 0, prevKg: 0, curAmt: 0, prevAmt: 0, curOrders: 0, prevOrders: 0, curFreight: 0, prevFreight: 0 });
+    const it = map.get(k);
+    const kg = Number(p.kg) || 0;
+    const amt = Number(p.金额) || 0;
+    const cnt = Number(p.单数) || 0;
+    const fr = Number(p.运费) || 0;
+    if (isPrev) { it.prevKg += kg; it.prevAmt += amt; it.prevOrders += cnt; it.prevFreight += fr; } else { it.curKg += kg; it.curAmt += amt; it.curOrders += cnt; it.curFreight += fr; }
+  });
+  add(cur && cur.产品占比, false);
+  add(prev && prev.产品占比, true);
+  return Array.from(map.values()).map((it) => {
+    const netKg = Math.round((it.curKg - it.prevKg) * 1000) / 1000;
+    const netAmt = Math.round((it.curAmt - it.prevAmt) * 100) / 100;
+    // 每个产品自己的均价：不同产品售价差异大（浆 vs 冻干粉），只能各算各的，不能混合平均
+    const curPrice = it.curKg > 0 ? Math.round((it.curAmt / it.curKg) * 100) / 100 : 0;
+    const prevPrice = it.prevKg > 0 ? Math.round((it.prevAmt / it.prevKg) * 100) / 100 : 0;
+    return {
+      name: it.name,
+      sup: it.sup,
+      curKg: Math.round(it.curKg * 1000) / 1000,
+      prevKg: Math.round(it.prevKg * 1000) / 1000,
+      curAmt: Math.round(it.curAmt * 100) / 100,
+      prevAmt: Math.round(it.prevAmt * 100) / 100,
+      netKg,
+      netAmt,
+      pct: it.prevKg > 0 ? Math.round((netKg / it.prevKg) * 1000) / 10 : null,
+      amtPct: it.prevAmt > 0 ? Math.round((netAmt / it.prevAmt) * 1000) / 10 : null,
+      curPrice,
+      prevPrice,
+      pricePct: prevPrice > 0 ? Math.round(((curPrice - prevPrice) / prevPrice) * 1000) / 10 : null,
+      newProduct: it.prevKg === 0 && it.curKg > 0,
+      curOrders: it.curOrders,
+      curFreight: Math.round(it.curFreight * 100) / 100,
+      prevFreight: Math.round(it.prevFreight * 100) / 100,
+    };
+  // 排序按本月收入：金额才是可以跨产品相加的口径，kg 只在同一产品内可比
+  }).sort((a, b) => b.curAmt - a.curAmt || b.curKg - a.curKg);
+}
+function growthCls(v) { return v > 0 ? 'grow-up' : v < 0 ? 'grow-down' : 'muted'; }
+function growthText(v, unit) {
+  if (v == null) return '<span class="muted">—</span>';
+  return `<span class="${growthCls(v)}">${v > 0 ? '+' : ''}${fmtNum(v)}${unit || ''}</span>`;
+}
+function growthPctText(v) {
+  if (v == null) return '<span class="muted">—</span>';
+  return `<span class="${growthCls(v)}">${v > 0 ? '+' : ''}${fmtNum(v)}%</span>`;
+}
+// 经营提示：把量价关系、产品结构、集中度翻译成可执行的销售动作
+function bizInsights(sales, prev, rows) {
+  const out = [];
+  const push = (type, text) => out.push({ type, text });
+  const curAmt = salesAmountOf(sales);
+  const curOrders = Number(sales && (sales.订单数 != null ? sales.订单数 : sales.总单数)) || 0;
+  if (!prev) {
+    push('提示', '当前不是「按月」范围：把统计范围切到「按月」，才能看到收入、订单与各产品的环比变化。');
+  } else {
+    const prevAmt = salesAmountOf(prev);
+    const prevOrders = Number(prev.订单数 != null ? prev.订单数 : prev.总单数) || 0;
+    const amtPct = prevAmt > 0 ? Math.round(((curAmt - prevAmt) / prevAmt) * 1000) / 10 : null;
+    const orderPct = prevOrders > 0 ? Math.round(((curOrders - prevOrders) / prevOrders) * 1000) / 10 : null;
+    const curAvg = curOrders > 0 ? curAmt / curOrders : 0;
+    const prevAvg = prevOrders > 0 ? prevAmt / prevOrders : 0;
+    const avgPct = prevAvg > 0 ? Math.round(((curAvg - prevAvg) / prevAvg) * 1000) / 10 : null;
+    // 量价关系用「收入 vs 订单数」判断：不同产品单价差异大，重量汇总不可比
+    if (orderPct != null && amtPct != null) {
+      const gap = Math.round((amtPct - orderPct) * 10) / 10;
+      if (gap >= 5) push('机会', `收入增速（${amtPct > 0 ? '+' : ''}${fmtNum(amtPct)}%）明显快于订单数增速（${orderPct > 0 ? '+' : ''}${fmtNum(orderPct)}%），单均销售额${avgPct != null ? `${avgPct > 0 ? '上涨' : '下降'} ${fmtNum(Math.abs(avgPct))}%` : '在变化'}：说明订单在变大或产品结构在升级，可优先把大单客户复制到同类客户。`);
+      else if (gap <= -5) push('风险', `订单数增速（${orderPct > 0 ? '+' : ''}${fmtNum(orderPct)}%）快于收入增速（${amtPct > 0 ? '+' : ''}${fmtNum(amtPct)}%），单均销售额${avgPct != null ? `下降 ${fmtNum(Math.abs(avgPct))}%` : '在走低'}：订单变多但单笔变小，先核查是否在用低价小单冲量。`);
+      else push('提示', '收入与订单数增速基本同步，单笔规模稳定：重点放在增加客户数与订单数，而不是继续让价。');
+    }
+    if (amtPct != null && amtPct <= -10) push('风险', `本月收入环比下降 ${fmtNum(Math.abs(amtPct))}%，建议先复盘前十客户的订单减少原因（库存、交期、竞品替换），再决定促销动作。`);
+  }
+  // 结构：集中度按收入占比（跨产品可比）
+  const totalCurAmt = rows.reduce((n, g) => n + g.curAmt, 0);
+  const top = rows[0];
+  if (top && totalCurAmt > 0) {
+    const share = Math.round((top.curAmt / totalCurAmt) * 1000) / 10;
+    if (share >= 50) push('风险', `「${top.name}」占本月收入的 ${fmtNum(share)}%，单一产品依赖偏高：一旦该产品断货或客户流失，整体业绩波动会很大，建议培育第二增长产品。`);
+    else push('提示', `头部产品「${top.name}」占本月收入 ${fmtNum(share)}%，结构相对分散，可同时推进头部产品的稳定供应与腰部产品的放量。`);
+  }
+  // 结构性增长与下滑：按收入环比（金额可比），不用重量
+  const withAmtPct = rows.filter((g) => g.amtPct != null);
+  const up = withAmtPct.filter((g) => g.amtPct >= 15).sort((a, b) => b.amtPct - a.amtPct).slice(0, 3);
+  const down = withAmtPct.filter((g) => g.amtPct <= -15).sort((a, b) => a.amtPct - b.amtPct).slice(0, 3);
+  if (up.length) push('机会', `收入增长最快：${up.map((g) => `${g.name}（+${fmtNum(g.amtPct)}%）`).join('、')}。建议优先保证备货与交期，并把成功客户画像复制到同类客户。`);
+  if (down.length) push('风险', `收入下滑最多：${down.map((g) => `${g.name}（${fmtNum(g.amtPct)}%）`).join('、')}。逐条查明是降价、断货，还是客户需求下降。`);
+  // 价格异动：单个产品均价变化（不同产品各算各的，不能混合）
+  const priceMoves = rows.filter((g) => g.pricePct != null && Math.abs(g.pricePct) >= 8).sort((a, b) => Math.abs(b.pricePct) - Math.abs(a.pricePct)).slice(0, 3);
+  if (priceMoves.length) push('提示', `均价异动：${priceMoves.map((g) => `${g.name} ${g.pricePct > 0 ? '+' : ''}${fmtNum(g.pricePct)}%（${fmtNum(g.prevPrice)}→${fmtNum(g.curPrice)} 元/kg）`).join('；')}。这是各产品自己的价格，不是混合均价。`);
+  const fresh = rows.filter((g) => g.newProduct);
+  if (fresh.length) push('机会', `本月新增 ${fresh.length} 个有销量的产品（如 ${fresh.slice(0, 3).map((g) => g.name).join('、')}），可观察 2-3 个月判断是否值得纳入主推。`);
+  if (!out.length) push('提示', '本月数据较平稳，暂无需要特别调整的点，可按既定节奏推进。');
+  push('提示', '不同产品单价差异很大（浆类 vs 冻干粉），因此本页所有总量只按「金额」汇总；重量与均价只在单个产品内比较。补齐客户复购与成本毛利率后，提示可进一步升级为动作建议。');
+  return out;
+}
+// 客户月度增减：新增 / 流失 / 增量 / 缩单（按收入金额口径，客户名称取自销售订单）
+function custMomHtml(sales, prev) {
+  if (!sales) return '<div class="empty">销量数据加载失败</div>';
+  if (!prev) return '<div class="empty">客户增减需要「按月」对比，请把统计范围切到「按月」</div>';
+  const keyOf = (c) => String(c.客户名称 || '').trim();
+  const cur = new Map((sales.客户 || []).map((c) => [keyOf(c), c]));
+  const pre = new Map((prev.客户 || []).map((c) => [keyOf(c), c]));
+  const added = [];
+  const lost = [];
+  const grew = [];
+  const shrank = [];
+  cur.forEach((c, k) => {
+    const amt = Number(c.金额) || 0;
+    const p = pre.get(k);
+    if (!p) { added.push({ name: k, amt }); return; }
+    const diff = Math.round((amt - (Number(p.金额) || 0)) * 100) / 100;
+    if (diff > 0) grew.push({ name: k, amt, diff });
+    else if (diff < 0) shrank.push({ name: k, amt, diff });
+  });
+  pre.forEach((c, k) => { if (!cur.has(k)) lost.push({ name: k, amt: Number(c.金额) || 0 }); });
+  grew.sort((a, b) => b.diff - a.diff);
+  shrank.sort((a, b) => a.diff - b.diff);
+  lost.sort((a, b) => b.amt - a.amt);
+  added.sort((a, b) => b.amt - a.amt);
+  const sumBy = (arr, f) => arr.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+  const card = (label, n, desc, tone) => `<div class="biz-kpi-card ${tone}">
+      <div class="biz-kpi-label">${esc(label)}</div>
+      <div class="biz-kpi-cur">${n}<span>个客户</span></div>
+      <div class="biz-kpi-meta">${desc}</div>
+    </div>`;
+  const list = (title, arr, fmt) => `<div class="cust-mom-list"><b>${esc(title)}</b>${arr.length
+    ? `<ol>${arr.slice(0, 5).map((x) => `<li>${esc(x.name)}<span>${fmt(x)}</span></li>`).join('')}</ol>`
+    : '<div class="muted">无</div>'}</div>`;
+  return `<div class="biz-kpi">
+      ${card('新增客户', added.length, added.length ? `本月收入 ${fmtNum(sumBy(added, (x) => x.amt))} 元` : '本月无新客户', 'chance')}
+      ${card('流失客户', lost.length, lost.length ? `上月曾贡献 ${fmtNum(sumBy(lost, (x) => x.amt))} 元` : '无客户流失', lost.length ? 'risk' : '')}
+      ${card('增量客户', grew.length, grew.length ? `合计增加 ${fmtNum(sumBy(grew, (x) => x.diff))} 元` : '无增量', 'chance')}
+      ${card('缩单客户', shrank.length, shrank.length ? `合计减少 ${fmtNum(Math.abs(sumBy(shrank, (x) => x.diff)))} 元` : '无缩单', shrank.length ? 'risk' : '')}
+    </div>
+    <div class="cust-mom-lists">
+      ${list('增量最多（本月 vs 上月）', grew, (x) => `+${fmtNum(x.diff)} 元`)}
+      ${list('缩单最多', shrank, (x) => `${fmtNum(x.diff)} 元`)}
+      ${list('本月新增', added, (x) => `${fmtNum(x.amt)} 元`)}
+      ${list('本月流失（上月有、本月无）', lost, (x) => `上月 ${fmtNum(x.amt)} 元`)}
+    </div>
+    <p class="muted" style="margin:8px 0 0">口径：按销售订单的合同金额对比上月；缩单客户优先回访，流失客户优先确认是否被竞品替换。</p>`;
+}
+function bizDashHtml(sales, prev, prevLabel) {
+  if (!sales) return '<div class="empty">销量数据加载失败</div>';
+  const rows = productGrowthOf(sales, prev);
+  const curKg = Math.round((Number(sales.总kg) || 0) * 1000) / 1000;
+  const curAmt = salesAmountOf(sales);
+  const curOrders = Number(sales.订单数 != null ? sales.订单数 : sales.总单数) || 0;
+  const prevAmt = prev ? salesAmountOf(prev) : null;
+  const prevOrders = prev ? (Number(prev.订单数 != null ? prev.订单数 : prev.总单数) || 0) : null;
+  // 单均销售额 = 收入 ÷ 订单数（订单数按「客户 + 出库日期」去重，同一次发货的多产品行算一单）
+  // 它衡量的是「每单做多大」，不是产品价格；不同产品价格只看产品表的单品均价
+  const curAvg = curOrders > 0 ? Math.round((curAmt / curOrders) * 100) / 100 : 0;
+  const prevAvg = prevOrders > 0 ? Math.round((prevAmt / prevOrders) * 100) / 100 : null;
+  const kpi = (label, cur, prevV, unit, fmt, tip) => {
+    const net = prevV == null ? null : Math.round((cur - prevV) * 1000) / 1000;
+    const pct = prevV != null && prevV > 0 ? Math.round((net / prevV) * 1000) / 10 : null;
+    return `<div class="biz-kpi-card" title="${esc(tip)}">
+      <div class="biz-kpi-label">${esc(label)}</div>
+      <div class="biz-kpi-cur">${fmt(cur)}<span>${esc(unit)}</span></div>
+      <div class="biz-kpi-meta">${prevV == null ? '上月无对比' : `上月 ${fmt(prevV)}${esc(unit)}`}</div>
+      <div class="biz-kpi-chg">${prevV == null ? '<span class="muted">需按月统计</span>' : `净增长 ${growthText(net, unit)}　环比 ${growthPctText(pct)}`}</div>
+    </div>`;
+  };
+  const insights = bizInsights(sales, prev, rows);
+  // 方法论提示：不写进结论，放在可展开的「怎么看」里，避免每次刷新都刷屏
+  const guide = `<details class="stats-details biz-guide">
+    <summary>怎么看这组数据（4 个判断 + 每月 10 分钟动作）</summary>
+    <ol class="biz-guide-list">
+      <li><b>金额可加总，重量不可加总</b>：不同产品售价差异大（浆类几十元/kg、冻干粉数百元/kg），把 kg 相加没有业务意义。所有总量只看<b>收入金额</b>，销量与价格只在单个产品内部比较。</li>
+      <li><b>收入与订单数的关系决定要不要打折</b>：两者增速接近 → 单笔规模稳定，靠拓客；收入涨得比订单快 → 订单在变大或结构升级，别降价；订单涨得比收入快 → 在用低价小单冲量，先查折扣。</li>
+      <li><b>均价要看单品，不看混合均价</b>：混合均价会随着产品结构变化（冻干粉占比上升就抬高均价），没有指导意义；请逐产品看「本月均价 / 均价环比」。</li>
+      <li><b>集中度决定风险</b>：单品占收入一半以上、或前 3 客户占收入一半以上，等于一个产品或客户出问题整月业绩就塌。</li>
+    </ol>
+    <div class="biz-guide-step"><b>每月 10 分钟</b>：① 先看收入环比与单均销售额方向，定这个月是「保价」还是「抢量」；② 再看产品表（按收入排序），增长前 3 确认库存与交期、下滑前 3 逐条问清原因，并核对单品均价有没有异常下降；③ 最后看「客户月度增减」里的缩单与流失，以及前十客户的集中度。</div>
+  </details>`;
+  return `<div class="biz-kpi">${kpi('销售收入', curAmt, prevAmt, '元', (v) => fmtNum(v), '本月订单合同金额合计。不同产品售价差异大（如浆类与冻干粉），金额是唯一可以跨产品相加的口径，增减以金额为准。')}${kpi('订单数', curOrders, prevOrders, '单', (v) => fmtNum(v), '按「客户 + 出库日期」去重后的成交单数：同一次发货里买了多个产品，算一单，不按产品行拆分。')}${kpi('单均销售额', curAvg, prevAvg, '元/单', (v) => fmtNum(v), '收入 ÷ 订单数。这是「每单做多大」的金额指标，可以跨产品比较；它不是产品价格，产品价格请看下表每个产品自己的均价。')}</div>
+    <p class="muted" style="margin:8px 0 2px">本月合计发货 ${fmtNum(curKg)}kg —— 这是混合不同产品的物流重量，<b>不代表销售规模</b>（浆类几十元/kg、冻干粉数百元/kg 不可比），仅作发运参考；销量与价格请看下表按产品分别计算。</p>
+    ${prev ? `<p class="muted" style="margin:0 0 10px">对比基准：上月 ${esc(prevLabel)}</p>` : ''}
+    <div class="biz-insight-title">经营提示（按本月数据自动生成）</div>
+    <div class="biz-insight-list">${insights.map((i) => `<div class="biz-insight ${i.type === '风险' ? 'risk' : i.type === '机会' ? 'chance' : 'note'}"><span class="biz-tag">${esc(i.type)}</span><span>${esc(i.text)}</span></div>`).join('')}</div>
+    ${guide}`;
+}
+// 页面上的环比结论卡：大号百分比 + 右侧上月/本月对比小柱（紧凑，不拉满整行）
+function momCardHtml(info) {
+  if (!info.applicable) return `<div class="mom-empty">${esc(info.text)}</div>`;
+  const arrow = info.kind === 'up' ? '▲' : info.kind === 'down' ? '▼' : '＝';
+  const sign = info.net > 0 ? '+' : '';
+  const psign = info.pct > 0 ? '+' : '';
+  const num = (v) => (Math.round(v * 100) / 100).toLocaleString('zh-CN');
+  const maxV = Math.max(info.cur, info.prev, 1);
+  const barPx = (v) => `${Math.max(6, Math.round((v / maxV) * 38))}px`;
+  return `<div class="mom-card ${info.kind}">
+      <div class="mom-main">
+        <div class="mom-kicker">环比（较 ${esc(info.prevLabel)}）</div>
+        <div class="mom-big">
+          <span class="mom-arrow">${arrow}</span>
+          <span class="mom-pct">${psign}${info.pct.toFixed(1)}%</span>
+        </div>
+        <div class="mom-sub">${esc(info.metricLabel)}净增长 <b>${sign}${num(info.net)} ${esc(info.unit)}</b></div>
+      </div>
+      <div class="mom-chart">
+        <div class="mom-col">
+          <span class="mom-col-val">${num(info.prev)}</span>
+          <i class="mom-col-bar prev" style="height:${barPx(info.prev)}"></i>
+          <span class="mom-col-label">上月</span>
+        </div>
+        <div class="mom-col">
+          <span class="mom-col-val">${num(info.cur)}</span>
+          <i class="mom-col-bar cur" style="height:${barPx(info.cur)}"></i>
+          <span class="mom-col-label">本月</span>
+        </div>
+      </div>
+    </div>`;
+}
 // 纵轴刻度：金额较大时以「万」为单位
 function chartAxisText(v) {
   if (v >= 10000) return `${(v / 10000).toFixed(v >= 100000 ? 0 : 1)}万`;
@@ -3158,17 +3644,22 @@ function monthSalesChartSvg(amounts, highlight) {
   });
   return `<svg viewBox="0 0 ${w} ${h}" class="month-chart" role="img" aria-label="各月销售金额">${g}</svg>`;
 }
-const PIE_COLORS = ['#0f766e', '#14b8a6', '#2dd4bf', '#f59e0b', '#f97316', '#ef4444', '#8b5cf6', '#3b82f6', '#84cc16', '#ec4899'];
+// 分类色：相邻颜色色相拉开，避免同色系相邻导致小扇区分不清（原先前三色都是青绿）
+const PIE_COLORS = ['#0f766e', '#f59e0b', '#3b82f6', '#ef4444', '#8b5cf6', '#84cc16', '#ec4899', '#14b8a6', '#f97316', '#64748b', '#0ea5e9', '#a16207'];
 
 function pieSvg(items) {
-  const total = items.reduce((s, i) => s + (Number(i.数量) || 0), 0);
+  // 按金额从大到小画：最大的扇区用最容易辨认的颜色，图例顺序与扇区一致
+  const list = items.slice().sort((a, b) => (Number(b.数量) || 0) - (Number(a.数量) || 0));
+  const total = list.reduce((s, i) => s + (Number(i.数量) || 0), 0);
   const cx = 90, cy = 90, r = 78;
   let angle = -Math.PI / 2;
   let paths = '';
-  items.forEach((it, i) => {
+  list.forEach((it, i) => {
     const frac = total > 0 ? (Number(it.数量) || 0) / total : 0;
     if (frac <= 0) return;
     const color = PIE_COLORS[i % PIE_COLORS.length];
+    // 白色细描边：相邻扇区有分隔线，小扇区也能看出边界
+    const stroke = 'stroke="#fff" stroke-width="1.5"';
     if (frac >= 0.9999) {
       paths += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}"/>`;
       return;
@@ -3177,10 +3668,15 @@ function pieSvg(items) {
     const x1 = cx + r * Math.cos(angle), y1 = cy + r * Math.sin(angle);
     const x2 = cx + r * Math.cos(a2), y2 = cy + r * Math.sin(a2);
     const large = (a2 - angle) > Math.PI ? 1 : 0;
-    paths += `<path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${color}"/>`;
+    paths += `<path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${r},${r} 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${color}" ${stroke}/>`;
     angle = a2;
   });
-  const legend = items.map((it, i) => `<div class="legend-item"><span class="legend-dot" style="background:${PIE_COLORS[i % PIE_COLORS.length]}"></span><span class="legend-name">${esc(it.产品名称)}${it.规格 ? ` ${esc(it.规格)}` : ''}${it.供应商 ? `<span class="muted">（${esc(it.供应商)}）</span>` : ''}</span><strong>${fmtNum(it.占比)}%</strong></div>`).join('');
+  // 图例百分比必须按扇区实际使用的数值重算：扇区画的是收入金额，而接口里的「占比」是按 kg 算的
+  // 两者口径不同（浆类 kg 多但单价低），直接显示会与图形对不上
+  const legend = list.map((it, i) => {
+    const pct = total > 0 ? ((Number(it.数量) || 0) / total) * 100 : 0;
+    return `<div class="legend-item"><span class="legend-dot" style="background:${PIE_COLORS[i % PIE_COLORS.length]}"></span><span class="legend-name">${esc(it.产品名称)}${it.规格 ? ` ${esc(it.规格)}` : ''}${it.供应商 ? `<span class="muted">（${esc(it.供应商)}）</span>` : ''}</span><strong>${pct.toFixed(1)}%</strong></div>`;
+  }).join('');
   return `<div class="pie-wrap"><svg viewBox="0 0 180 180" width="190" height="190">${paths || `<circle cx="90" cy="90" r="78" fill="#e5e7eb"/>`}</svg><div class="legend">${legend}</div></div>`;
 }
 
@@ -3628,15 +4124,23 @@ async function renderStats(c) {
   const monthVal = scope === 'month' ? month : curMonthKey();
   const yearVal = scope === 'year' ? month : curYearKey();
   const curYear = curYearKey();
-  c.innerHTML = `<h2>汇总统计</h2>
+  c.innerHTML = `<div class="sales-head" style="margin-bottom:10px">
+      <h2 style="margin:0">汇总统计</h2>
+      <button type="button" class="btn btn-ghost" id="stats-export">导出图片</button>
+    </div>
     <p class="muted" style="margin:0 0 12px">按仓储位置统计小计(kg)：现存 = 入库 − 出库。保税仓库存计为「保税仓库」、上海仓库存计为「上海仓库」，补充仓按仓库名称分行；同一产品若来自不同供应商，按供应商分别成行，不合并。</p>
     <div class="card"><h3 style="margin-top:0">库存汇总</h3><div id="stats-body" class="muted">加载中…</div></div>
     <div class="card"><h3 style="margin-top:0">已发样品统计</h3>
-      <p class="muted" style="margin:0 0 8px">全部已发出的样品（发样记录 + 出库「用途=样品」），按样品名称 + 供应商汇总：累计发出数量、发给了谁、样品运费合计。</p>
+      <p class="muted" style="margin:0 0 8px">全部已发出的样品（发样记录 + 出库「用途」含「样品」的记录），按样品名称 + 供应商汇总：累计发出数量、发给了谁、样品运费合计。</p>
       <div id="sample-sum-body" class="muted">加载中…</div></div>
     <div class="card">
+      <h3 style="margin-top:0">销量与收入增减（本月 vs 上月）</h3>
+      <p class="muted" style="margin:0 0 10px">不统计累计总销量，只看变化：销量（kg）、销售收入（元）、均价（元/kg）的净增长与环比，以及增长最快 / 下滑最多的产品，用来指导销售策略。非「按月」范围只展示当前范围数据。</p>
+      <div id="biz-dash" class="muted">加载中…</div>
+    </div>
+    <div class="card">
       <div class="sales-head">
-        <h3 style="margin:0">销量统计</h3>
+        <h3 style="margin:0">产品销量与收入增长</h3>
         <div class="stats-scope">
           <select id="sales-scope" title="统计范围">
             <option value="month"${scope === 'month' ? ' selected' : ''}>按月</option>
@@ -3649,11 +4153,17 @@ async function renderStats(c) {
       </div>
       <div id="sales-body" class="muted" style="margin-top:12px">加载中…</div>
     </div>
-    <div class="card"><h3 style="margin-top:0">产品销售占比</h3><div id="pie-body" class="muted">加载中…</div></div>
+    <div class="card">
+      <h3 style="margin-top:0">客户月度增减</h3>
+      <p class="muted" style="margin:0 0 10px">对比上月：哪些客户是新增、哪些流失、哪些在增单、哪些在缩单。缩单和流失比新增更值得优先处理——它们直接吃掉已有业绩。</p>
+      <div id="cust-mom" class="muted">加载中…</div>
+    </div>
+    <div class="card"><h3 style="margin-top:0">产品收入占比</h3><p class="muted" style="margin:-4px 0 10px">按收入金额计算：扇区与图例百分比都按金额，和按重量(kg)算的占比不同——高价低重量的产品（如冻干粉）按金额看占比更高。</p><div id="pie-body" class="muted">加载中…</div></div>
     <div class="stats-two-col">
       <div class="card">
         <h3 style="margin-top:0">月度销售金额（${esc(curYear)} 年 1-12 月）</h3>
         <p class="muted" style="margin:0 0 8px">横轴 1-12 月，纵轴销售金额；不受上方统计范围影响。</p>
+        <div id="amount-mom"></div>
         <div id="month-chart">加载中…</div>
       </div>
       <div class="card">
@@ -3669,6 +4179,9 @@ async function renderStats(c) {
     state.statsMonth = v === 'all' ? 'all' : v === 'year' ? curYearKey() : curMonthKey();
     renderStats(c);
   };
+  // 导出当前统计范围为一张竖版长图（Canvas 自绘，不依赖任何第三方库）
+  const exportBtn = document.getElementById('stats-export');
+  if (exportBtn) exportBtn.onclick = () => exportStatsImage(exportBtn);
   const monthInput = document.getElementById('sales-month');
   if (monthInput) {
     monthInput.onchange = (e) => {
@@ -3692,10 +4205,12 @@ async function renderStats(c) {
     yearInput.onkeydown = (e) => { if (e.key === 'Enter') yearInput.blur(); };
   }
 
-  // 库存汇总与销量统计并行请求，避免串行等待
-  const [salesRes, locRes] = await Promise.allSettled([
+  // 库存汇总与销量统计并行请求，避免串行等待；按月统计时同时取上月数据用于环比
+  const prevMonth = scope === 'month' ? prevMonthKey(month) : '';
+  const [salesRes, locRes, prevRes] = await Promise.allSettled([
     api(`/api/sales/summary?month=${encodeURIComponent(month)}`),
     api('/api/stats-location'),
+    prevMonth ? api(`/api/sales/summary?month=${encodeURIComponent(prevMonth)}`) : Promise.resolve(null),
   ]);
   const locRows = locRes.status === 'fulfilled' ? (locRes.value || []) : [];
   if (locRes.status === 'rejected') toast(locRes.reason.message, true);
@@ -3780,14 +4295,31 @@ async function renderStats(c) {
   if (salesRes.status === 'rejected') toast(salesRes.reason.message, true);
   const sbox = document.getElementById('sales-body');
   const pbox = document.getElementById('pie-body');
+  // 净增长 / 环比（本月 vs 上月）：销量 kg 与销售金额；非「按月」范围不计算
+  const prevSales = prevRes.status === 'fulfilled' ? prevRes.value : null;
+  // 经营看板：销量 / 销售收入 / 均价的增减 + 产品结构变化 + 策略提示
+  const dashBox = document.getElementById('biz-dash');
+  if (dashBox) dashBox.innerHTML = bizDashHtml(sales, prevSales, prevMonth);
+  const amountMomBox = document.getElementById('amount-mom');
+  if (amountMomBox) {
+    amountMomBox.innerHTML = momCardHtml(momInfoOf(
+      salesAmountOf(sales),
+      prevSales ? salesAmountOf(prevSales) : null,
+      '元', prevMonth, '销售金额'
+    ));
+  }
   if (!sales) {
     sbox.innerHTML = '<div class="empty">销量数据加载失败</div>';
     pbox.innerHTML = '<div class="empty">暂无数据</div>';
+    const cbox = document.getElementById('cust-mom');
+    if (cbox) cbox.innerHTML = '<div class="empty">销量数据加载失败</div>';
     return;
   }
   if (!sales.客户.length) {
     sbox.innerHTML = `<div class="empty">${esc(sales.月份)}暂无已完成发货记录</div>`;
     pbox.innerHTML = '<div class="empty">暂无销量数据</div>';
+    const cbox = document.getElementById('cust-mom');
+    if (cbox) cbox.innerHTML = '<div class="empty">该统计范围暂无客户订单，无法对比增减</div>';
     return;
   }
   // 销量统一按 kg 汇总（整袋/拆零包按重量折算相加），件数按包装单位分列
@@ -3801,22 +4333,71 @@ async function renderStats(c) {
     const kg = round3kg(cu.总kg || 0);
     return `${fmtNum(kg)}kg${detail ? `<span class="muted">（${esc(detail)}）</span>` : ''}`;
   };
-  const totalKg = round3kg(sales.总kg || 0);
-  const totalByUnit = {};
-  sales.客户.forEach((cu) => (cu.产品列表 || []).forEach((p) => {
-    const u = String(p.单位 || '').trim();
-    if (u) totalByUnit[u] = round3kg((totalByUnit[u] || 0) + (Number(p.数量) || 0));
-  }));
-  const totalDetail = Object.entries(totalByUnit).filter(([, q]) => q).map(([u, q]) => `${fmtNum(q)}${u}`).join('、');
-  let sh = `<p class="muted" style="margin:0 0 10px">${esc(sales.月份)} 共 ${sales.总单数} 单采购订单，合计 ${fmtNum(totalKg)}kg${totalDetail ? `（${esc(totalDetail)}）` : ''}。销量按 kg 汇总（整袋与拆零包按重量折算相加），同名产品按供应商分别统计、不合并。客户名称取自销售订单。点击「查看明细」可查阅该客户当月销售明细。</p>`;
-  sh += '<table><thead><tr><th>客户名称</th><th>当月销售产品</th><th>规格单位</th><th>月累计销量</th><th>月采购订单数</th><th>操作</th></tr></thead><tbody>';
-  sales.客户.forEach((cu, i) => {
-    // 同名产品按供应商分行展示，避免不同供应商被误认为同一产品
-    const prods = cu.产品列表.map((p) => `${esc(p.产品名称)}<span class="muted">（${esc(p.供应商 || '未标注')}）</span>`).join('<br>');
-    const specs = cu.产品列表.map((p) => esc(p.规格 || '—')).join('<br>');
-    sh += `<tr><td><a class="cust-link" data-jump="${i}" title="点击查看销售明细">${esc(cu.客户名称)}</a></td><td>${prods}</td><td>${specs}</td><td>${custQtyCell(cu)}</td><td>${cu.单数}</td><td class="actions"><button class="mini" data-jump="${i}">查看明细 →</button></td></tr>`;
+  const growth = productGrowthOf(sales, prevSales);
+  // 成本单价（元/kg）：优先用入库时录入的实际成本（按产品+供应商取最近一次），没有再回退字典「产品成本」里的标准成本
+  const inCost = {};
+  try {
+    const list = await api('/api/product-costs');
+    (list || []).forEach((x) => { if (x && x.成本单价 > 0) inCost[`${x.产品名称}||${x.供应商 || ''}`] = x; });
+  } catch (_) { /* 读不到入库成本时按标准成本处理 */ }
+  const costRaw = {};
+  try {
+    const list = await api(`/api/dict/${encodeURIComponent('产品成本')}`);
+    (list || []).forEach((v) => {
+      const parts = String(v).split('||');
+      if (parts.length >= 3) costRaw[`${parts[0]}||${parts[1]}`] = v;
+    });
+  } catch (_) { /* 字典不可用时按未填成本处理 */ }
+  const costOf = (key) => {
+    if (inCost[key]) return Number(inCost[key].成本单价) || 0;
+    const raw = costRaw[key];
+    return raw ? (Number(String(raw).split('||')[2]) || 0) : 0;
+  };
+  // 毛利率 = (收入 − 销量×成本 − 运费) ÷ 收入；毛利率环比 = 本月毛利率 − 上月毛利率（百分点）
+  // 成本单价未填时不核算毛利率（避免只扣运费、把毛利率算成虚高）
+  const marginOf = (kg, amt, cost, freight) => (cost > 0 && amt > 0
+    ? Math.round(((amt - kg * cost - (Number(freight) || 0)) / amt) * 1000) / 10
+    : null);
+  const custRowsHtml = () => {
+    let ch = '<div class="table-scroll"><table><thead><tr><th>客户名称</th><th>当月销售产品</th><th>规格单位</th><th>月累计销量</th><th>月采购订单数</th><th>操作</th></tr></thead><tbody>';
+    sales.客户.forEach((cu, i) => {
+      // 同名产品按供应商分行展示，避免不同供应商被误认为同一产品
+      const prods = cu.产品列表.map((p) => `${esc(p.产品名称)}<span class="muted">（${esc(p.供应商 || '未标注')}）</span>`).join('<br>');
+      const specs = cu.产品列表.map((p) => esc(p.规格 || '—')).join('<br>');
+      ch += `<tr><td><a class="cust-link" data-jump="${i}" title="点击查看销售明细">${esc(cu.客户名称)}</a></td><td>${prods}</td><td>${specs}</td><td>${custQtyCell(cu)}</td><td>${cu.单数}</td><td class="actions"><button class="mini" data-jump="${i}">查看明细 →</button></td></tr>`;
+    });
+    return ch + '</tbody></table></div>';
+  };
+  let sh = `<p class="muted" style="margin:0 0 10px">${esc(sales.月份)} 共 ${sales.订单数 != null ? sales.订单数 : sales.总单数} 单（按客户+出库日期去重）。下表按「产品 + 供应商」看变化：销量(kg) 与收入(元) 都是本月对比上月；上月没有该产品时标注「新增」。收入按合同金额统计，未填合同金额时按「销售单价×kg」估算；成本单价优先取该产品最近一次入库录入值，未录入时用标准成本；出库记录里填的运输费按整笔归属到对应产品，毛利率 =（收入 − 销量×成本 − 运费）÷ 收入，未填成本单价的产品不核算毛利率。</p>`;
+  sh += '<div class="table-scroll"><table><thead><tr><th>产品 / 供应商</th><th class="num">本月销量</th><th class="num">上月销量</th><th class="num">销量净增长</th><th class="num">销量环比</th><th class="num">本月收入</th><th class="num">收入净增长</th><th class="num">收入环比</th><th class="num">本月均价</th><th class="num">均价环比</th><th class="num">成本单价</th><th class="num">毛利率</th><th class="num">毛利率环比</th></tr></thead><tbody>';
+  if (!growth.length) sh += '<tr><td colspan="13" class="muted">该统计范围暂无产品销售数据</td></tr>';
+  growth.forEach((g) => {
+    const key = `${g.name}||${g.sup || ''}`;
+    const cost = costOf(key);
+    const curFreight = Number(g.curFreight) || 0;
+    const prevFreight = Number(g.prevFreight) || 0;
+    const freightPerKg = g.curKg > 0 ? Math.round((curFreight / g.curKg) * 100) / 100 : 0;
+    const curMargin = marginOf(g.curKg, g.curAmt, cost, curFreight);
+    const prevMargin = marginOf(g.prevKg, g.prevAmt, cost, prevFreight);
+    const marginPctDiff = curMargin != null && prevMargin != null ? Math.round((curMargin - prevMargin) * 10) / 10 : null;
+    sh += `<tr>
+      <td><b>${esc(g.name)}</b><div class="muted" style="font-size:11px">${esc(g.sup || '未标注供应商')}${g.curOrders ? ` · ${g.curOrders} 单` : ''}</div></td>
+      <td class="num">${fmtNum(round3kg(g.curKg))}kg</td>
+      <td class="num">${g.prevKg ? `${fmtNum(round3kg(g.prevKg))}kg` : '<span class="muted">—</span>'}</td>
+      <td class="num">${g.newProduct ? '<span class="badge">新增</span>' : growthText(round3kg(g.netKg), 'kg')}</td>
+      <td class="num">${g.newProduct ? '<span class="badge">新增</span>' : growthPctText(g.pct)}</td>
+      <td class="num">${fmtNum(g.curAmt)} 元</td>
+      <td class="num">${g.prevAmt ? growthText(g.netAmt, ' 元') : '<span class="muted">—</span>'}</td>
+      <td class="num">${growthPctText(g.amtPct)}</td>
+      <td class="num">${g.curPrice > 0 ? `${fmtNum(g.curPrice)} 元/kg` : '<span class="muted">—</span>'}</td>
+      <td class="num">${growthPctText(g.pricePct)}</td>
+      <td class="num">${cost > 0 ? `${fmtNum(cost)} 元/kg<div class="muted" style="font-size:11px">${inCost[key] ? '入库成本' : '标准成本'}${curFreight > 0 ? ` · 运费 +${fmtNum(freightPerKg)} 元/kg` : ''}</div>` : `<button type="button" class="mini" data-cost="${esc(key)}">未填</button>`}</td>
+      <td class="num">${curMargin == null ? '<span class="muted">—</span>' : `${fmtNum(curMargin)}%`}</td>
+      <td class="num">${marginPctDiff == null ? '<span class="muted">—</span>' : `<span class="${growthCls(marginPctDiff)}">${marginPctDiff > 0 ? '+' : ''}${fmtNum(marginPctDiff)}pp</span>`}</td>
+    </tr>`;
   });
-  sh += '</tbody></table>';
+  sh += '</tbody></table></div>';
+  sh += `<details class="stats-details"><summary>按客户查看明细（可跳转销售明细）</summary>${custRowsHtml()}</details>`;
   sbox.innerHTML = sh;
   // 点击客户名称或「查看明细」跳转到独立发货明细页
   const gotoDetail = (i) => {
@@ -3828,9 +4409,32 @@ async function renderStats(c) {
   sbox.querySelectorAll('[data-jump]').forEach((el) => {
     el.onclick = () => gotoDetail(Number(el.dataset.jump));
   });
+  // 成本单价维护：填完即时算毛利率与毛利率环比（存字典「产品成本」，键为 产品||供应商）
+  sbox.querySelectorAll('[data-cost]').forEach((btn) => {
+    btn.onclick = async () => {
+      const key = btn.dataset.cost;
+      const [name, sup] = key.split('||');
+      const oldRaw = costRaw[key] || '';
+      const oldVal = oldRaw ? String(oldRaw).split('||')[2] : '';
+      const input = prompt(`「${name}」（${sup || '未标注供应商'}）的成本单价（元/kg）\n用于计算毛利与毛利率，填 0 或留空表示暂不核算`, oldVal);
+      if (input == null) return;
+      const price = Number(input);
+      if (!(price > 0)) { toast('请输入大于 0 的数字', true); return; }
+      try {
+        if (oldRaw) await api(`/api/dict/${encodeURIComponent('产品成本')}`, { method: 'DELETE', body: { value: oldRaw } });
+        await api(`/api/dict/${encodeURIComponent('产品成本')}`, { method: 'POST', body: { value: `${name}||${sup}||${price}` } });
+        toast('成本单价已保存，毛利率已重算');
+        renderStats(c);
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+  // 客户月度增减：新增 / 流失 / 增量 / 缩单
+  const custMomBox = document.getElementById('cust-mom');
+  if (custMomBox) custMomBox.innerHTML = custMomHtml(sales, prevSales);
 
   // 产品占比按 kg（整袋与拆零包折算后比较，避免 1袋+3包 直接相加失真）
-  pbox.innerHTML = pieSvg((sales.产品占比 || []).map((p) => ({ ...p, 数量: p.kg != null ? p.kg : p.数量 })));
+  // 占比按收入金额计算（金额为 0 时才回退 kg）：不同产品单价差异大，按重量比会低估高价产品
+  pbox.innerHTML = pieSvg((sales.产品占比 || []).map((p) => ({ ...p, 数量: Number(p.金额) > 0 ? Number(p.金额) : (Number(p.kg) || 0) })));
 
   // 前十销售客户（跟随当前统计范围）
   const topBox = document.getElementById('top-customers');
@@ -3846,6 +4450,523 @@ async function renderStats(c) {
       th += '</tbody></table></div>';
       topBox.innerHTML = th;
     }
+  }
+}
+
+// ---------- 汇总统计：导出竖版长图（Canvas 自绘，无第三方依赖） ----------
+const RPT = {
+  W: 760,        // 逻辑宽度（导出时 2 倍高清）
+  SCALE: 2,
+  PAD: 40,
+  ink: '#16211C',
+  ink2: '#3C4A43',
+  muted: '#6E7A73',
+  line: '#E1DACC',
+  head: '#0E2A1F',
+  gold: '#B08D57',
+  goldSoft: '#C9AC80',
+  white: '#FFFFFF',
+  headBg: '#F1EDE4',
+  zebra: '#FBFAF7',
+  // 分类色与页面饼图保持一致：相邻色相拉开，避免同色系挨在一起
+  palette: ['#0f766e', '#d97706', '#2563eb', '#dc2626', '#7c3aed', '#65a30d', '#db2777', '#0d9488', '#ea580c', '#475569', '#0284c7', '#92400e'],
+};
+
+function rptFont(size, weight) {
+  return `${weight || 400} ${size || 12.5}px 'Noto Sans SC','PingFang SC','Microsoft YaHei',-apple-system,'Segoe UI',sans-serif`;
+}
+
+// 千分位金额/数量：报表图片里数字较多，统一加分隔符更易读
+function rptNum(v) {
+  const n = Number(v) || 0;
+  const fixed = Math.round(n * 100) / 100;
+  const s = String(fixed);
+  const [i, d] = s.split('.');
+  return i.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (d ? `.${d}` : '');
+}
+
+function rptWrap(ctx, text, maxW, font) {
+  ctx.font = font;
+  const s = String(text == null ? '' : text);
+  const out = [];
+  let line = '';
+  for (const ch of s) {
+    if (ch === '\n') { out.push(line); line = ''; continue; }
+    const next = line + ch;
+    if (line && ctx.measureText(next).width > maxW) { out.push(line); line = ch; } else line = next;
+  }
+  out.push(line);
+  return out;
+}
+
+// 绘制器：dry=true 时只测量不落笔，用于先算总高度，再按实际高度建画布
+function rptPainter(ctx, dry) {
+  const p = { ctx, dry, y: RPT.PAD };
+  p.fill = (x, y, w, h, color) => {
+    if (dry || w <= 0 || h <= 0) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  };
+  p.hline = (x1, x2, y, color) => {
+    if (dry) return;
+    ctx.strokeStyle = color || RPT.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x1, y + 0.5);
+    ctx.lineTo(x2, y + 0.5);
+    ctx.stroke();
+  };
+  p.text = (str, x, y, o) => {
+    if (dry) return;
+    const opt = o || {};
+    ctx.font = rptFont(opt.size, opt.weight);
+    ctx.fillStyle = opt.color || RPT.ink;
+    ctx.textAlign = opt.align || 'left';
+    ctx.fillText(String(str == null ? '' : str), x, y);
+    ctx.textAlign = 'left';
+  };
+  p.wrap = (str, maxW, size, weight) => rptWrap(ctx, str, maxW, rptFont(size || 12.5, weight));
+  p.ellipsis = (str, maxW, size, weight) => {
+    const font = rptFont(size || 12.5, weight);
+    ctx.font = font;
+    let s = String(str == null ? '' : str);
+    if (ctx.measureText(s).width <= maxW) return s;
+    while (s.length > 1 && ctx.measureText(`${s}…`).width > maxW) s = s.slice(0, -1);
+    return `${s}…`;
+  };
+  return p;
+}
+
+function rptSection(p, title, note) {
+  p.y += 26;
+  p.fill(RPT.PAD, p.y, 4, 18, RPT.gold);
+  p.text(title, RPT.PAD + 12, p.y + 14, { size: 17, weight: 600 });
+  p.y += 26;
+  if (note) {
+    p.wrap(note, RPT.W - RPT.PAD * 2, 12).forEach((ln) => {
+      p.text(ln, RPT.PAD, p.y, { size: 12, color: RPT.muted });
+      p.y += 18;
+    });
+  }
+  p.y += 10;
+}
+
+// 环比结论条：大号百分比 + 右侧上月/本月对比小柱（紧凑排版，不拉满整行）
+function rptMomBanner(p, mom) {
+  const x0 = RPT.PAD;
+  const w = RPT.W - RPT.PAD * 2;
+  if (!mom || !mom.applicable) {
+    p.fill(x0, p.y, w, 36, '#F3F4F6');
+    p.text((mom && mom.text) || '暂无环比数据', x0 + 14, p.y + 23, { size: 12, color: RPT.muted });
+    p.y += 46;
+    return;
+  }
+  const up = mom.kind === 'up';
+  const down = mom.kind === 'down';
+  const accent = up ? '#0F766E' : down ? '#DC2626' : '#6B7280';
+  const bg = up ? '#ECFDF5' : down ? '#FEF2F2' : '#F3F4F6';
+  const h = 104;
+  p.fill(x0, p.y, w, h, bg);
+  p.fill(x0, p.y, 4, h, accent);
+  const arrow = up ? '▲' : down ? '▼' : '＝';
+  const sign = mom.net > 0 ? '+' : '';
+  const psign = mom.pct > 0 ? '+' : '';
+  p.text(`环比（较 ${mom.prevLabel}）`, x0 + 22, p.y + 22, { size: 11, color: RPT.muted });
+  p.text(arrow, x0 + 22, p.y + 58, { size: 15, weight: 700, color: accent });
+  p.text(`${psign}${mom.pct.toFixed(1)}%`, x0 + 38, p.y + 60, { size: 28, weight: 700, color: accent });
+  p.text(`${mom.metricLabel}净增长 ${sign}${rptNum(mom.net)} ${mom.unit}`, x0 + 22, p.y + 84, { size: 11.5, weight: 600, color: accent });
+  // 右侧两根对比小柱：紧跟文字，不再贴到画布最右
+  const base = p.y + 82;
+  const barW = 24;
+  const maxV = Math.max(mom.cur, mom.prev, 1);
+  [
+    { v: mom.prev, label: '上月', color: '#CBD5E1', x: x0 + 300 },
+    { v: mom.cur, label: '本月', color: accent, x: x0 + 300 + 56 },
+  ].forEach((col) => {
+    const bh = Math.max(6, Math.round((col.v / maxV) * 38));
+    p.fill(col.x, base - bh, barW, bh, col.color);
+    p.text(rptNum(col.v), col.x + barW / 2, base - bh - 5, { size: 10, color: RPT.muted, align: 'center' });
+    p.text(col.label, col.x + barW / 2, base + 15, { size: 10, color: RPT.muted, align: 'center' });
+  });
+  p.y += h + 14;
+}
+
+function rptTable(p, opts) {
+  const x0 = RPT.PAD;
+  const width = RPT.W - RPT.PAD * 2;
+  const cols = opts.cols;
+  const totalW = cols.reduce((s, c) => s + c.w, 0);
+  const widths = cols.map((c) => (c.w / totalW) * width);
+  const size = opts.size || 12.5;
+  const lh = size + 7;
+  const padX = 9;
+  const padY = 9;
+  const headH = size + padY * 2 + 2;
+  p.fill(x0, p.y, width, headH, RPT.headBg);
+  let cx = x0;
+  cols.forEach((c, i) => {
+    p.text(c.t, c.align === 'right' ? cx + widths[i] - padX : cx + padX, p.y + padY + size, { size, weight: 600, color: RPT.ink, align: c.align || 'left' });
+    cx += widths[i];
+  });
+  p.y += headH;
+  p.hline(x0, x0 + width, p.y);
+  const rows = opts.rows || [];
+  if (!rows.length) {
+    p.y += padY * 2 + lh;
+    p.text(opts.empty || '暂无数据', x0 + padX, p.y - padY - 6, { size, color: RPT.muted });
+    return;
+  }
+  rows.forEach((row, ri) => {
+    const cellLines = row.map((cell, i) => p.wrap(cell == null ? '' : String(cell), widths[i] - padX * 2, size));
+    const lines = cellLines.reduce((m, l) => Math.max(m, l.length), 1);
+    const rowH = lines * lh + padY * 2;
+    if (ri % 2 === 1) p.fill(x0, p.y, width, rowH, RPT.zebra);
+    let x = x0;
+    row.forEach((cell, i) => {
+      cellLines[i].forEach((ln, li) => {
+        p.text(ln, cols[i].align === 'right' ? x + widths[i] - padX : x + padX, p.y + padY + size + li * lh, {
+          size,
+          color: cols[i].align === 'right' ? RPT.ink : RPT.ink2,
+          weight: cols[i].align === 'right' ? 600 : 400,
+          align: cols[i].align === 'right' ? 'right' : 'left',
+        });
+      });
+      x += widths[i];
+    });
+    p.y += rowH;
+    p.hline(x0, x0 + width, p.y);
+  });
+}
+
+function rptKpis(p, items) {
+  const width = RPT.W - RPT.PAD * 2;
+  const gap = 12;
+  const boxW = (width - gap * (items.length - 1)) / items.length;
+  items.forEach((it, i) => {
+    const x = RPT.PAD + i * (boxW + gap);
+    p.fill(x, p.y, boxW, 62, RPT.headBg);
+    p.text(it.label, x + 14, p.y + 24, { size: 11.5, color: RPT.muted });
+    p.text(it.value, x + 14, p.y + 48, { size: 17, weight: 600 });
+  });
+  p.y += 62 + 12;
+}
+
+function rptDonut(p, items) {
+  const size = 190;
+  const cx = RPT.PAD + size / 2 + 4;
+  const cy = p.y + size / 2 + 8;
+  const r = size / 2;
+  const total = items.reduce((s, it) => s + (Number(it.value) || 0), 0);
+  if (!p.dry && total > 0) {
+    let a = -Math.PI / 2;
+    items.forEach((it, i) => {
+      const ang = (Number(it.value) / total) * Math.PI * 2;
+      p.ctx.beginPath();
+      p.ctx.moveTo(cx, cy);
+      p.ctx.arc(cx, cy, r, a, a + ang);
+      p.ctx.closePath();
+      p.ctx.fillStyle = RPT.palette[i % RPT.palette.length];
+      p.ctx.fill();
+      // 白色细描边：小扇区也能看出边界
+      p.ctx.strokeStyle = '#ffffff';
+      p.ctx.lineWidth = 1.5;
+      p.ctx.stroke();
+      a += ang;
+    });
+    p.ctx.beginPath();
+    p.ctx.arc(cx, cy, r * 0.58, 0, Math.PI * 2);
+    p.ctx.fillStyle = RPT.white;
+    p.ctx.fill();
+    p.ctx.textAlign = 'center';
+    p.ctx.font = rptFont(11.5);
+    p.ctx.fillStyle = RPT.muted;
+    p.ctx.fillText('合计', cx, cy - 4);
+    p.ctx.font = rptFont(14, 600);
+    p.ctx.fillStyle = RPT.ink;
+    p.ctx.fillText(`${rptNum(total)} 元`, cx, cy + 16);
+    p.ctx.textAlign = 'left';
+  }
+  const lx = RPT.PAD + size + 30;
+  const labelMax = RPT.W - RPT.PAD - lx - 110;
+  let ly = p.y + 14;
+  items.forEach((it, i) => {
+    const pct = total > 0 ? ((Number(it.value) || 0) / total) * 100 : 0;
+    p.fill(lx, ly - 9, 9, 9, RPT.palette[i % RPT.palette.length]);
+    p.text(p.ellipsis(it.name, labelMax, 12), lx + 15, ly, { size: 12, color: RPT.ink2 });
+    p.text(`${rptNum(it.value)} 元 · ${pct.toFixed(1)}%`, RPT.W - RPT.PAD, ly, { size: 12, color: RPT.muted, align: 'right' });
+    ly += 22;
+  });
+  p.y += Math.max(size + 20, items.length * 22 + 22);
+}
+
+function rptBars(p, amounts, hiMonth) {
+  const x0 = RPT.PAD;
+  const w = RPT.W - RPT.PAD * 2;
+  const h = 168;
+  const base = p.y + h + 26;
+  const max = Math.max.apply(null, amounts.concat([1]));
+  const step = w / 12;
+  const barW = step * 0.52;
+  p.text(`峰值 ${rptNum(max)} 元`, x0, p.y + 10, { size: 11, color: RPT.muted });
+  p.hline(x0, x0 + w, base, '#CFC5B2');
+  amounts.forEach((v, i) => {
+    const val = Number(v) || 0;
+    const bh = max > 0 ? (val / max) * (h - 26) : 0;
+    const bx = x0 + step * i + (step - barW) / 2;
+    p.fill(bx, base - bh, barW, bh, hiMonth === i + 1 ? RPT.gold : '#1D4B37');
+    p.text(String(i + 1), bx + barW / 2, base + 16, { size: 11, color: RPT.muted, align: 'center' });
+    if (val > 0 && bh > 20) {
+      const label = rptNum(val);
+      p.ctx.font = rptFont(9.5);
+      if (p.ctx.measureText(label).width < step - 4) {
+        p.text(label, bx + barW / 2, base - bh - 6, { size: 9.5, color: RPT.ink2, align: 'center' });
+      }
+    }
+  });
+  p.y = base + 28;
+}
+
+function drawStatsReport(p, data) {
+  const W = RPT.W;
+  // 顶部品牌区
+  p.fill(0, 0, W, 118, RPT.head);
+  p.fill(0, 114, W, 4, RPT.gold);
+  p.text('COCOACAI · B2B 原料供应链', RPT.PAD, 40, { size: 11, color: RPT.goldSoft, weight: 600 });
+  p.text('汇总统计报表', RPT.PAD, 76, { size: 26, weight: 600, color: '#F7F5F0' });
+  p.text(`统计范围：${data.scopeText}`, RPT.PAD, 100, { size: 12, color: 'rgba(247,245,240,.78)' });
+  p.text(`生成时间：${data.timeText}`, W - RPT.PAD, 100, { size: 12, color: 'rgba(247,245,240,.78)', align: 'right' });
+  p.y = 130;
+
+  rptSection(p, '库存汇总', '现存 = 入库 − 出库；保税仓计为「保税仓库」、上海仓计为「上海仓库」，补充仓按仓库名称分行。同一产品若来自不同供应商，按供应商分别成行，不合并。');
+  rptTable(p, {
+    cols: [
+      { t: '仓储位置', w: 1.3 },
+      { t: '产品名称', w: 2.3 },
+      { t: '供应商', w: 1.2 },
+      { t: '现存数量', w: 1.2, align: 'right' },
+    ],
+    rows: data.stockRows,
+    empty: '暂无库存数据',
+  });
+
+  rptSection(p, '已发样品统计', `全部已发样品（发样记录 + 出库「用途」含「样品」的记录）按样品名称 + 供应商汇总，共 ${data.sample.times} 次发样。`);
+  rptKpis(p, [
+    { label: '发样次数', value: `${rptNum(data.sample.times)} 次` },
+    { label: '样品数量合计', value: `${rptNum(data.sample.kg)} kg` },
+    { label: '样品运费合计', value: `${rptNum(data.sample.freight)} 元` },
+  ]);
+  rptTable(p, {
+    cols: [
+      { t: '样品名称', w: 2 },
+      { t: '供应商', w: 1.1 },
+      { t: '发样次数', w: 0.8, align: 'right' },
+      { t: '累计发出数量', w: 1.5 },
+      { t: '发给了谁', w: 2 },
+      { t: '运费合计', w: 1, align: 'right' },
+    ],
+    rows: data.sampleRows,
+    empty: '暂无发出样品记录',
+  });
+
+  rptSection(p, '产品销量与收入增长', data.salesNote);
+  rptTable(p, {
+    size: 11.5,
+    cols: [
+      { t: '产品', w: 1.85 },
+      { t: '供应商', w: 1.4 },
+      { t: '本月销量', w: 1.05, align: 'right' },
+      { t: '上月销量', w: 1.05, align: 'right' },
+      { t: '销量环比', w: 0.95, align: 'right' },
+      { t: '本月收入', w: 1.15, align: 'right' },
+      { t: '收入环比', w: 0.95, align: 'right' },
+      { t: '本月均价', w: 0.95, align: 'right' },
+      { t: '均价环比', w: 0.95, align: 'right' },
+    ],
+    rows: data.salesRows,
+    empty: '该统计范围暂无产品销售数据',
+  });
+
+  rptSection(p, '产品收入占比', `按收入金额计算（不同产品单价差异大，按重量比会低估高价产品），统计范围：${data.scopeText}。`);
+  if (data.shareItems.length) rptDonut(p, data.shareItems);
+  else { p.text('暂无销量数据', RPT.PAD, p.y + 14, { size: 12.5, color: RPT.muted }); p.y += 26; }
+
+  rptSection(p, '月度销售金额', `${data.monthly.year} 年 1-12 月销售金额（固定口径，不受统计范围影响），合计 ${rptNum(data.monthly.total)} 元。`);
+  rptMomBanner(p, data.momAmount);
+  rptBars(p, data.monthly.amounts, data.monthly.hiMonth);
+
+  rptSection(p, '前十销售客户', '按采购金额排序，随统计范围变化。');
+  rptTable(p, {
+    cols: [
+      { t: '客户名称', w: 2 },
+      { t: '采购金额(元)', w: 1.3, align: 'right' },
+      { t: '采购量最大产品', w: 2.2 },
+      { t: '规格', w: 1.3 },
+    ],
+    rows: data.topRows,
+    empty: '该统计范围暂无销售数据',
+  });
+
+  p.y += 26;
+  p.hline(RPT.PAD, W - RPT.PAD, p.y);
+  p.y += 20;
+  p.text('由氧芙森林工作台「汇总统计」自动生成', RPT.PAD, p.y, { size: 11, color: RPT.muted });
+  p.text(data.timeText, W - RPT.PAD, p.y, { size: 11, color: RPT.muted, align: 'right' });
+  p.y += 22;
+}
+
+function rptBuildCanvas(draw) {
+  const dryCtx = document.createElement('canvas').getContext('2d');
+  const dryP = rptPainter(dryCtx, true);
+  draw(dryP);
+  const height = Math.max(320, Math.ceil(dryP.y));
+  const canvas = document.createElement('canvas');
+  canvas.width = RPT.W * RPT.SCALE;
+  canvas.height = height * RPT.SCALE;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(RPT.SCALE, RPT.SCALE);
+  ctx.fillStyle = RPT.white;
+  ctx.fillRect(0, 0, RPT.W, height);
+  draw(rptPainter(ctx, false));
+  return canvas;
+}
+
+function rptSaveCanvas(canvas, fileName) {
+  return new Promise((resolve, reject) => {
+    const click = (url) => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      resolve();
+    };
+    if (!canvas.toBlob) { click(canvas.toDataURL('image/png')); return; }
+    canvas.toBlob((blob) => {
+      if (!blob) { reject(new Error('图片生成失败')); return; }
+      const url = URL.createObjectURL(blob);
+      click(url);
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }, 'image/png');
+  });
+}
+
+// 供导出使用的数据整理：一次取数，整理成绘制脚本需要的行列
+function buildStatsReportData(month, sales, prevSales, locRows, sampleList) {
+  const scope = month === 'all' ? 'all' : /^\d{4}$/.test(month) ? 'year' : 'month';
+  const scopeText = scope === 'all' ? '所有数据' : scope === 'year' ? `${month} 年（年数据）` : `${month}（按月）`;
+  const now = new Date();
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const timeText = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+
+  // 库存汇总：同仓库内按产品、供应商排序；仓储位置只在分组首行显示
+  const ordered = (locRows || []).slice().sort((a, b) => String(a['仓储位置'] || '').localeCompare(String(b['仓储位置'] || ''), 'zh')
+    || String(a['产品名称'] || '').localeCompare(String(b['产品名称'] || ''), 'zh')
+    || String(a['供应商'] || '').localeCompare(String(b['供应商'] || ''), 'zh'));
+  const stockRows = [];
+  let lastLoc = null;
+  ordered.forEach((r) => {
+    const loc = String(r['仓储位置'] || '');
+    stockRows.push([
+      loc === lastLoc ? '' : loc,
+      String(r['产品名称'] || ''),
+      String(r['供应商'] || '未标注'),
+      `${rptNum(Number(r['现存kg']) || 0)} kg`,
+    ]);
+    lastLoc = loc;
+  });
+
+  // 已发样品
+  const products = sampleProductSummary(sampleList || []);
+  const sampleTimes = (sampleList || []).length;
+  const sampleKg = round3kg((sampleList || []).reduce((s, r) => s + sampleKgFromFields(r.fields || {}), 0));
+  const sampleFreight = Math.round((sampleList || []).reduce((s, r) => s + (Number((r.fields || {})['运费金额']) || 0), 0) * 100) / 100;
+  const sampleRows = products.map((it) => {
+    const unitText = Object.entries(it.单位).filter(([, q]) => q).map(([u, q]) => `${rptNum(q)}${u}`).join('、');
+    const qtyText = it.kg > 0 ? `${rptNum(it.kg)}kg${unitText ? `（${unitText}）` : ''}` : (unitText || '0');
+    return [it.产品名称, it.供应商 || '未标注', String(it.次数), qtyText, Array.from(it.客户).join('、') || '—', it.运费 > 0 ? `${rptNum(it.运费)} 元` : '—'];
+  });
+
+  // 产品销量与收入增长（按产品 + 供应商，本月对比上月）
+  const salesRows = [];
+  let salesNote = '暂无销量数据。';
+  if (sales && (sales.客户 || []).length) {
+    salesNote = `${sales.月份} 共 ${sales.订单数 != null ? sales.订单数 : sales.总单数} 单（按客户+出库日期去重）。下表按「产品 + 供应商」看本月对比上月的销量与收入变化（上月无数据标「新增」）。每行均价 = 该产品本月收入 ÷ 该产品本月发货 kg，只能在单个产品内部纵向比较。`;
+    const growth = productGrowthOf(sales, prevSales);
+    growth.forEach((g) => {
+      salesRows.push([
+        g.name,
+        g.sup || '未标注',
+        `${rptNum(round3kg(g.curKg))}kg`,
+        g.prevKg ? `${rptNum(round3kg(g.prevKg))}kg` : '—',
+        g.newProduct ? '新增' : (g.pct == null ? '—' : `${g.pct > 0 ? '+' : ''}${rptNum(g.pct)}%`),
+        `${rptNum(g.curAmt)} 元`,
+        g.amtPct == null ? '—' : `${g.amtPct > 0 ? '+' : ''}${rptNum(g.amtPct)}%`,
+        g.curPrice > 0 ? rptNum(g.curPrice) : '—',
+        g.pricePct == null ? '—' : `${g.pricePct > 0 ? '+' : ''}${rptNum(g.pricePct)}%`,
+      ]);
+    });
+  }
+
+  // 产品占比：按收入金额取前 8 个（各产品单价差异大，按 kg 相加会把高价小重量产品算没），剩余合并为「其他」
+  const shareAmtOf = (it) => (it.金额 != null ? Number(it.金额) || 0 : 0);
+  const shareRaw = (sales && sales.产品占比 ? sales.产品占比 : []).slice().sort((a, b) => shareAmtOf(b) - shareAmtOf(a));
+  const shareItems = shareRaw.slice(0, 8).map((it) => ({ name: `${it.产品名称}（${it.供应商 || '未标注'}）`, value: Math.round(shareAmtOf(it) * 100) / 100 }));
+  if (shareRaw.length > 8) {
+    const rest = shareRaw.slice(8).reduce((s, it) => s + shareAmtOf(it), 0);
+    if (rest > 0) shareItems.push({ name: `其他 ${shareRaw.length - 8} 项`, value: Math.round(rest * 100) / 100 });
+  }
+
+  // 月度金额
+  const monthly = (sales && sales.月度金额) || { 年份: curYearKey(), 金额: new Array(12).fill(0) };
+  const amounts = (monthly.金额 || []).slice(0, 12).map((v) => Number(v) || 0);
+  while (amounts.length < 12) amounts.push(0);
+  const hiMonth = scope === 'month' && month.slice(0, 4) === String(monthly.年份) ? Number(month.slice(5, 7)) : 0;
+
+  // 前十客户
+  const topRows = (sales && sales.前十客户 ? sales.前十客户 : []).map((cu) => [cu.客户名称, rptNum(cu.金额), cu.产品名称 || '—', cu.规格 || '—']);
+
+  // 净增长 / 环比（本月 vs 上月；仅「按月」范围计算，与页面共用 momInfoOf 口径）
+  const prevLabel = scope === 'month' ? prevMonthKey(month) : '';
+  const momAmount = momInfoOf(salesAmountOf(sales), prevSales ? salesAmountOf(prevSales) : null, '元', prevLabel, '销售收入');
+
+  return {
+    scopeText,
+    timeText,
+    stockRows,
+    sample: { times: sampleTimes, kg: sampleKg, freight: sampleFreight },
+    sampleRows,
+    salesNote,
+    salesRows,
+    shareItems,
+    monthly: { year: monthly.年份, amounts, total: amounts.reduce((s, v) => s + v, 0), hiMonth },
+    topRows,
+    momAmount,
+    fileName: `氧芙森林-汇总统计-${scope === 'all' ? '全部数据' : month}.png`,
+  };
+}
+
+async function exportStatsImage(btn) {
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '正在生成…'; }
+  try {
+    const month = state.statsMonth || curMonthKey();
+    const scope = month === 'all' ? 'all' : /^\d{4}$/.test(month) ? 'year' : 'month';
+    const prevMonth = scope === 'month' ? prevMonthKey(month) : '';
+    const [sales, prevSales, locRows, sampleList] = await Promise.all([
+      api(`/api/sales/summary?month=${encodeURIComponent(month)}`).catch(() => null),
+      prevMonth ? api(`/api/sales/summary?month=${encodeURIComponent(prevMonth)}`).catch(() => null) : Promise.resolve(null),
+      api('/api/stats-location').catch(() => []),
+      loadSampleRecords().catch(() => []),
+    ]);
+    const data = buildStatsReportData(month, sales, prevSales, locRows, sampleList);
+    const canvas = rptBuildCanvas((p) => drawStatsReport(p, data));
+    await rptSaveCanvas(canvas, data.fileName);
+    toast('统计图片已生成，请在下载列表中查看');
+  } catch (e) {
+    toast(e.message || '生成图片失败', true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label || '导出图片'; }
   }
 }
 
@@ -3937,10 +5058,28 @@ async function renderOrders(c, embedded) {
   render();
 }
 
-// ---------- 样品发货管理 ----------
+// ---------- 样品明细 ----------
 // 发样申请（原「发样申请通知」+「待处理样品需求」合并为一个栏目）：
 // 数据来源＝主页 / H5 索样页面（/app/order.html?type=sample）提交的样品需求 + 手工发样申请；
 // 收到需求后直接在本页展开填写发样信息并提交，完成后转入「发样历史记录明细」；发样不扣减主库存。
+// 索样未填「服务销售经理」：不自动进入客户档案，进入本页时弹窗提示（可关闭）
+function showSampleManagerTip(list) {
+  const names = list.slice(0, 6).map((r) => `${esc(r.fields['品牌公司'] || '未填公司')}（${esc(r.fields['订单号'] || '')}）`).join('、');
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = `<div class="modal"><div class="modal-head"><strong>有 ${list.length} 条索样未填写服务销售经理</strong><button type="button" class="mini" data-tip-close>✕</button></div>
+    <div class="modal-body">
+      <p>填写了服务销售经理的索样，系统会自动把客户加入「客户档案」并关联该销售；以下需求没有填写，<b>不会自动加入客户档案</b>：</p>
+      <p class="muted">${names}${list.length > 6 ? ' 等' : ''}</p>
+      <p class="muted">处理发样时可让客户补充销售经理，或到「客户档案」手工建档并指派负责人。</p>
+      <div class="modal-foot"><button type="button" class="btn btn-primary" data-tip-close>知道了</button></div>
+    </div></div>`;
+  document.body.appendChild(mask);
+  const close = () => mask.remove();
+  mask.querySelectorAll('[data-tip-close]').forEach((b) => { b.onclick = close; });
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+}
+
 async function renderSampleApply(c) {
   c.innerHTML = `<div class="sample-head">
       <h2>发样申请</h2>
@@ -3949,12 +5088,12 @@ async function renderSampleApply(c) {
         <button type="button" class="btn btn-ghost" id="clear-sample-notify">清空通知</button>
       </div>
     </div>
-    <p class="muted" style="margin:0 0 12px">主页与 H5「索样测试」提交的索样需求会自动汇总到这里：点「处理发样」直接填写客户、收货信息、实际发出的样品与物流，提交后转入「发样历史记录明细」。发样只留档统计，不扣减主库存。</p>
+    <p class="muted" style="margin:0 0 12px">主页与 H5「索样测试」提交的索样需求会自动汇总到这里：点「处理发样」直接填写客户、收货信息、实际发出的样品与物流，提交后转入「发样历史记录」。发样只留档统计，不扣减主库存。填写了「服务销售经理」的索样会自动进入「客户档案」并关联该销售；未填写的不自动建档，本页会弹窗提醒。</p>
     <div id="sample-notify-strip" class="notify-strip muted"></div>
     <div class="card"><div id="sample-pending-body" class="muted">加载中…</div></div>
     <datalist id="dl-apply-products"></datalist>
     <datalist id="dl-apply-units"><option value="份"></option><option value="包"></option><option value="袋"></option><option value="箱"></option><option value="瓶"></option><option value="条"></option><option value="g"></option><option value="克"></option><option value="kg"></option><option value="公斤"></option><option value="吨"></option><option value="T"></option></datalist>`;
-  const reload = () => renderSampleApply(c);
+  const reload = () => { loadPendingCounts(true); renderSampleApply(c); };
   bindClearButton('clear-sample-notify', 'sample', reload);
   const strip = document.getElementById('sample-notify-strip');
   const body = document.getElementById('sample-pending-body');
@@ -3984,11 +5123,20 @@ async function renderSampleApply(c) {
     }
     await loadShipPlaces(ships, []);
     renderDemandTable(body, orders, ships, true, reload);
+    // 未填「服务销售经理」的索样不会自动进入客户档案：进入本页弹窗提醒（5 分钟内不重复弹，可关闭）
+    const noManager = (orders || []).filter((r) => (r.fields || {})['订单类型'] === '样品'
+      && (r.fields || {})['状态'] === '待处理'
+      && !String((r.fields || {})['服务销售经理'] || '').trim());
+    if (noManager.length && Date.now() - (state.sampleTipAt || 0) > 5 * 60 * 1000) {
+      state.sampleTipAt = Date.now();
+      showSampleManagerTip(noManager);
+    }
     // 打开本栏目视为已查看：未读索样通知标记为已读，顶栏未读数同步刷新
     if (unread.length) {
       unread.forEach((r) => api(`/api/notifications/${r.record_id}/read`, { method: 'POST' }).catch(() => {}));
       loadUnread(true);
     }
+    loadPendingCounts(true);
   } catch (e) {
     if (body) body.innerHTML = `<span class="err">${esc(e.message)}</span>`;
   }
@@ -3996,30 +5144,71 @@ async function renderSampleApply(c) {
 
 // 发样历史记录：仅保留已完成的发样记录
 async function renderSampleDetail(c) {
-  c.innerHTML = `<h2>发样历史记录明细</h2>
-    <p class="muted" style="margin:0 0 12px">样品确认并提交发样后才转入这里留档。发样不扣减主库存，仅在此单独记录。</p>
-    <div class="card"><div id="sample-detail-body" class="muted">加载中…</div></div>`;
+  const ids = {
+    date: 'sample-detail-date', today: 'sample-detail-today', all: 'sample-detail-all',
+    summary: 'sample-detail-summary', obj: 'sample-detail-obj',
+    objList: 'sample-detail-obj-list', objSelect: 'sample-detail-obj-select',
+  };
+  c.innerHTML = `<h2>发样历史记录</h2>
+    <p class="muted" style="margin:0 0 12px">已完成发样申请，以及各仓出库中「用途」含「样品」的记录（如「样品」「客户样品」「样品测试」），都会自动收录到这里并计入「已发样品统计数据」。发样不扣减主库存，仅在此单独记录。</p>
+    <div class="card">${dateFilterBarHtml(ids, true)}
+      <div id="sample-detail-body" class="muted" style="margin-top:12px">加载中…</div></div>`;
   const box = document.getElementById('sample-detail-body');
   const reload = () => renderSampleDetail(c);
-  try {
-    // 同时取各仓现有库存：修改发样记录时可直接点选该发出地点的标准产品名，避免手写导致扣减对不上库存
-    const [rows, bStock, sStock, pStock] = await Promise.all([
-      api('/api/shipping', { timeout: 25000 }),
-      api('/api/bonded-stock', { timeout: 25000 }).catch(() => []),
-      api('/api/shanghai-stock', { timeout: 25000 }).catch(() => []),
-      api('/api/supp-stock', { timeout: 25000 }).catch(() => []),
-    ]);
-    state.stockByPlace = buildStockByPlace(bStock, sStock, pStock);
-    state.stockDetailByPlace = buildStockDetailByPlace(bStock, sStock, pStock);
-    const list = rows.filter((r) => r.fields['申请类型'] === '发样' && r.fields['状态'] === '已完成')
-      .sort((a, b) => String(b.fields['完成时间']).localeCompare(String(a.fields['完成时间'])));
-    await loadShipPlaces(list, []);
-    if (!list.length) { box.innerHTML = '<div class="empty">暂无发样记录</div>'; return; }
-    let html = '<div class="table-scroll"><table><thead><tr><th>申请单号</th><th>申请时间</th><th>客户名称</th><th>产品/需求</th><th>数量</th><th>状态</th><th>承运公司</th><th>运单号</th><th>发出地点</th><th>运费</th><th>完成时间</th><th>操作</th></tr></thead><tbody>';
-    for (const r of list) {
-      const f = r.fields;
-      const st = f['状态'] || '';
-      const cls = st === '已完成' ? 'st-done' : 'st-pending';
+  // 筛选条件跨刷新保留：默认展示全部历史，可按日期 / 查看对象（客户、产品、供应商、收货方）筛选
+  const filter = state.sampleDetailFilter || (state.sampleDetailFilter = { date: '', obj: '' });
+  const dateInput = document.getElementById(ids.date);
+  if (dateInput) dateInput.value = filter.date;
+  const objInput = document.getElementById(ids.obj);
+  if (objInput) objInput.value = filter.obj;
+  const objSelect = document.getElementById(ids.objSelect);
+  let merged = [];
+  const timeOf = (x) => String((x.from
+    ? (x.r.fields['出库日期'] || x.r.fields['出库时间'])
+    : x.r.fields['完成时间']) || '');
+
+  // 按当前筛选条件重绘表格（不重新取数）
+  function paint() {
+    const kw = String(filter.obj || '').trim();
+    const list = merged.filter((x) => {
+      if (filter.date && bjDateFromValue(timeOf(x)) !== filter.date) return false;
+      if (!kw) return true;
+      const f = x.r.fields || {};
+      const hay = [f['申请单号'], f['客户名称'], f['产品名称'], f['供应商'], f['收货方'], f['收货人'], f['发出地点'], x.from, '出库']
+        .filter(Boolean).join(' ');
+      return hay.includes(kw);
+    });
+    const sum = document.getElementById(ids.summary);
+    if (sum) sum.textContent = merged.length ? `共 ${list.length} / ${merged.length} 条` : '';
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">${merged.length ? '没有符合条件的记录，可清空「查看对象」或点「显示全部」' : '暂无发样记录'}</div>`;
+      return;
+    }
+    let html = '<div class="table-scroll"><table><thead><tr><th>申请单号 / 来源</th><th>申请时间</th><th>客户名称</th><th>产品/需求</th><th>数量</th><th>状态</th><th>承运公司</th><th>运单号</th><th>发出地点</th><th>运费</th><th>完成时间</th><th>操作</th></tr></thead><tbody>';
+    for (const item of list) {
+      const r = item.r;
+      const f = r.fields || {};
+      if (item.from) {
+        // 出库记录：只读展示，修改请到对应仓库出库页
+        const od = String(f['出库日期'] || f['出库时间'] || '').slice(0, 16).replace('T', ' ');
+        html += `<tr>
+          <td class="nowrap">出库</td>
+          <td class="nowrap">${esc(od)}</td>
+          <td>${esc(f['收货方'] || f['收货人'] || '')}</td>
+          <td>${esc(f['产品名称'] || '')}</td>
+          <td>${fmtNum(f['发货数量'] || 0)}${esc(f['数量单位'] || '')}</td>
+          <td><span class="status st-done">已完成</span></td>
+          <td>—</td>
+          <td class="nowrap">—</td>
+          <td>${esc(item.from)}</td>
+          <td class="num">—</td>
+          <td class="nowrap">${esc(od)}</td>
+          <td class="actions"><span class="muted">出库记录</span></td>
+        </tr>`;
+        continue;
+      }
+      const statusText = f['状态'] || '';
+      const cls = statusText === '已完成' ? 'st-done' : 'st-pending';
       const t1 = f['申请时间'] ? String(f['申请时间']).slice(0, 16).replace('T', ' ') : '';
       const t2 = f['完成时间'] ? String(f['完成时间']).slice(0, 16).replace('T', ' ') : '';
       html += `<tr>
@@ -4028,7 +5217,7 @@ async function renderSampleDetail(c) {
         <td>${esc(f['客户名称'])}</td>
         <td>${esc(f['产品名称'] || '')}</td>
         <td>${fmtNum(f['数量'] || 0)}${esc(f['单位'] || '')}</td>
-        <td><span class="status ${cls}">${esc(st)}</span></td>
+        <td><span class="status ${cls}">${esc(statusText)}</span></td>
         <td>${esc(f['承运公司'] || '')}</td>
         <td class="nowrap">${esc(f['运单号'] || '')}</td>
         <td>${esc(f['发出地点'] || '')}</td>
@@ -4041,6 +5230,68 @@ async function renderSampleDetail(c) {
     html += '</tbody></table></div>';
     box.innerHTML = html;
     if (hasPerm('ship_handle')) bindShipEdit(box, reload);
+  }
+
+  // 可选对象：客户 / 产品 / 供应商 / 收货方，可输入搜索，也可下拉选择
+  function fillObjOptions() {
+    const names = new Set();
+    merged.forEach((x) => {
+      const f = x.r.fields || {};
+      [f['客户名称'], f['产品名称'], f['供应商'], f['收货方'], f['收货人']].forEach((v) => {
+        const s = String(v || '').trim();
+        if (s) names.add(s);
+      });
+    });
+    const arr = Array.from(names).sort((a, b) => a.localeCompare(b, 'zh'));
+    const dl = document.getElementById(ids.objList);
+    if (dl) dl.innerHTML = arr.map((n) => `<option value="${esc(n)}"></option>`).join('');
+    if (objSelect) {
+      objSelect.innerHTML = '<option value="">全部对象</option>' + arr.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+      objSelect.value = filter.obj || '';
+    }
+  }
+
+  bindDateFilter(ids, (v) => { filter.date = v; paint(); });
+  if (objSelect) {
+    objSelect.onchange = () => {
+      filter.obj = objSelect.value;
+      if (objInput) objInput.value = objSelect.value;
+      paint();
+    };
+  }
+  if (objInput) {
+    objInput.addEventListener('input', () => {
+      filter.obj = objInput.value;
+      if (objSelect) objSelect.value = '';
+      paint();
+    });
+  }
+
+  try {
+    // 同时取各仓现有库存：修改发样记录时可直接点选该发出地点的标准产品名，避免手写导致扣减对不上库存
+    const [rows, bStock, sStock, pStock, pickups, shOut, supOut] = await Promise.all([
+      api('/api/shipping', { timeout: 25000 }),
+      api('/api/bonded-stock', { timeout: 25000 }).catch(() => []),
+      api('/api/shanghai-stock', { timeout: 25000 }).catch(() => []),
+      api('/api/supp-stock', { timeout: 25000 }).catch(() => []),
+      api('/api/pickup', { timeout: 25000 }).catch(() => []),
+      api('/api/shanghai-out', { timeout: 25000 }).catch(() => []),
+      api('/api/supp-out', { timeout: 25000 }).catch(() => []),
+    ]);
+    state.stockByPlace = buildStockByPlace(bStock, sStock, pStock);
+    state.stockDetailByPlace = buildStockDetailByPlace(bStock, sStock, pStock);
+    const ships = rows.filter((r) => r.fields['申请类型'] === '发样' && r.fields['状态'] === '已完成');
+    await loadShipPlaces(ships, []);
+    // 出库「用途」含「样品」的词条同样视为发样，合并进明细
+    const outRows = [
+      ...((pickups || []).map((r) => ({ r, from: '保税仓出库' }))),
+      ...((shOut || []).map((r) => ({ r, from: '上海仓出库' }))),
+      ...((supOut || []).map((r) => ({ r, from: '补充仓出库' }))),
+    ].filter(({ r }) => isSamplePurpose((r.fields || {})['用途']));
+    merged = ships.map((r) => ({ r, from: '' })).concat(outRows);
+    merged.sort((a, b) => timeOf(b).localeCompare(timeOf(a)));
+    fillObjOptions();
+    paint();
   } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 
@@ -4061,7 +5312,11 @@ function sampleKgFromFields(f) {
   if (/^(t|吨)$/i.test(unit)) return round3kg(qty * 1000);
   return 0;
 }
-// 样品记录汇总数据：已完成发样记录 + 所有出库中「用途=样品」的记录（自动计入）
+// 出库「用途」只要包含「样品」即视为发样（如「样品」「客户样品」「样品测试」「样品-顺丰」）
+function isSamplePurpose(v) {
+  return String(v == null ? '' : v).trim().includes('样品');
+}
+// 样品记录汇总数据：已完成发样记录 + 所有出库中「用途」含「样品」的记录（自动计入）
 async function loadSampleRecords() {
   const [rows, pickups, shOut, supOut, pack] = await Promise.all([
     api('/api/shipping', { timeout: 25000 }),
@@ -4080,7 +5335,7 @@ async function loadSampleRecords() {
   ];
   for (const { r, from } of outbounds) {
     const f = r.fields || {};
-    if (String(f['用途'] || '').trim() !== '样品') continue;
+    if (!isSamplePurpose(f['用途'])) continue;
     list.push({
       record_id: r.record_id,
       fields: {
@@ -4124,7 +5379,7 @@ async function renderSampleStats(c) {
   const st = dfEnsure(view);
   const ids = { date: 'sample-stats-date', today: 'sample-stats-today', all: 'sample-stats-all', summary: 'sample-stats-summary' };
   c.innerHTML = `<h2>已发样品统计数据</h2>
-    <p class="muted" style="margin:0 0 12px">统计已完成的发样记录，以及所有出库中「用途 = 样品」的记录（自动计入）。可按发样完成日期 / 出库日期筛选。</p>
+    <p class="muted" style="margin:0 0 12px">统计已完成的发样记录，以及所有出库中「用途」含「样品」的记录（自动计入）。可按发样完成日期 / 出库日期筛选。</p>
     <div class="card">${dateFilterBarHtml(ids)}</div>
     <div id="sample-stats-body" class="muted">加载中…</div>`;
   let allDone = [];
@@ -5002,6 +6257,12 @@ const CRM_STATUS_OPTIONS = ['潜在', '跟进中', '已成交', '暂停'];
 const CRM_LEVEL_OPTIONS = ['A', 'B', 'C'];
 const CRM_WAY_OPTIONS = ['电话', '微信', '邮件', '拜访', '其他'];
 const CRM_SOURCE_OPTIONS = ['官网索样', '商城客户', '展会', '转介绍', '自主开发', '其他'];
+// 所在省份候选：与客户分布地图的省份简称一致，勾选后直接落到地图上
+const CRM_PROVINCE_OPTIONS = [
+  '北京', '天津', '河北', '山西', '内蒙古', '辽宁', '吉林', '黑龙江', '上海', '江苏', '浙江', '安徽',
+  '福建', '江西', '山东', '河南', '湖北', '湖南', '广东', '广西', '海南', '重庆', '四川', '贵州',
+  '云南', '西藏', '陕西', '甘肃', '青海', '宁夏', '新疆', '台湾', '香港', '澳门',
+];
 function crmCanEdit() { return hasPerm('crm_edit'); }
 function crmOpts(list, current) {
   return list.map((v) => `<option ${String(v) === String(current || '') ? 'selected' : ''}>${esc(v)}</option>`).join('');
@@ -5114,7 +6375,7 @@ function crmProvincePaths(features, width) {
 function crmOvCustomerHtml(x) {
   const detailRows = [
     ['客户类型', x.type], ['联系人', x.contact], ['联系电话', x.phone], ['邮箱', x.email],
-    ['地址', x.address], ['客户来源', x.source], ['负责人', x.owner],
+    ['所在省份', x.province || '未标注（按地址识别）'], ['地址', x.address], ['客户来源', x.source], ['负责人', x.owner],
     ['项目数', String(x.projectCount || 0)], ['当前阶段', x.stage],
     ['最近跟进', x.lastFollow],
     ['下次跟进', x.nextFollow ? `${x.nextFollow}${x.nextStep ? ' · ' + x.nextStep : ''}` : ''],
@@ -5181,7 +6442,7 @@ function crmOvRenderSide(c, host, groups, unknown) {
     const isNone = sel === '__none__';
     const list = isNone ? unknown : (groups.get(sel) || []);
     side.innerHTML = `<div class="crm-side-head"><b>${esc(isNone ? '未标注省份' : sel)}</b><span class="muted">${list.length} 个客户</span><button type="button" class="mini" id="crm-side-clear">返回全部</button></div>
-      ${isNone ? '<p class="crm-side-hint">这些客户的地址识别不到省份，补全到「省+市」后即可上图。</p>' : ''}
+      ${isNone ? '<p class="crm-side-hint">这些客户没有勾选「所在省份」，地址里也识别不到省份；在客户档案里勾选省份后即可上图。</p>' : ''}
       ${list.length ? `<div class="crm-side-list">${list.map((x) => crmOvCustomerHtml(x)).join('')}</div>` : '<div class="empty">该省暂无客户</div>'}`;
   }
   side.querySelectorAll('[data-goto]').forEach((b) => {
@@ -5260,29 +6521,6 @@ async function crmOvRenderMap(c, rows, host) {
   });
   crmOvRenderSide(c, host, groups, unknown);
 }
-function crmOvRenderTable(c, rows, host) {
-  host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>客户名称</th><th>建档人</th><th>状态</th><th>项目数</th><th>当前阶段</th><th>最近跟进</th><th>下次跟进</th><th>最后编辑人</th><th>操作</th></tr></thead><tbody>${rows.map((x) => `<tr>
-      <td><b>${esc(x.name)}</b>${x.owner ? `<div class="muted" style="font-size:11px">负责人 ${esc(x.owner)}</div>` : ''}</td>
-      <td>${esc(x.creatorName || '—')}</td>
-      <td>${crmStatusBadge(x.status)}</td>
-      <td>${x.projectCount || 0}</td>
-      <td>${x.stage ? crmStageBadge(x.stage) : '<span class="muted">—</span>'}</td>
-      <td>${x.lastFollow ? esc(x.lastFollow) : '<span class="muted">未跟进</span>'}</td>
-      <td>${x.nextFollow ? `<span class="${x.overdue ? 'err' : ''}">${esc(x.nextFollow)}</span>${x.nextStep ? `<div class="muted" style="font-size:11px">${esc(x.nextStep)}</div>` : ''}` : '<span class="muted">—</span>'}</td>
-      <td>${esc(x.editor || '—')}${x.editedAt ? `<div class="muted" style="font-size:11px">${esc(String(x.editedAt).slice(0, 10))}</div>` : ''}</td>
-      <td class="actions">${crmCanEdit() ? `<button class="mini" data-edit="${esc(x.id)}">编辑</button>` : '<span class="muted">只读</span>'}</td>
-    </tr>`).join('')}</tbody></table></div>`;
-  host.querySelectorAll('[data-edit]').forEach((b) => {
-    b.onclick = async () => {
-      try {
-        const all = await api('/api/crm/customers/all');
-        const hit = all.find((x) => x.id === b.getAttribute('data-edit'));
-        if (!hit) { toast('客户不存在，请刷新后重试', true); return; }
-        openCrmCustomerForm(c, hit, () => renderCrmOverview(c));
-      } catch (e) { toast(e.message, true); }
-    };
-  });
-}
 function crmOvRenderBody(c, payload) {
   const host = document.getElementById('crm-ov-host');
   if (!host) return;
@@ -5291,8 +6529,7 @@ function crmOvRenderBody(c, payload) {
     host.innerHTML = '<div class="empty">还没有客户，请先到「客户档案」建档</div>';
     return;
   }
-  if (crmOvState.view === 'table') crmOvRenderTable(c, rows, host);
-  else crmOvRenderMap(c, rows, host);
+  crmOvRenderMap(c, rows, host);
 }
 // 客户情况汇总：全量客户 + 建档人 + 最后编辑人 + 项目进度，任何有编辑权的人都能二次编辑
 async function renderCrmOverview(c) {
@@ -5317,30 +6554,17 @@ async function renderCrmOverview(c) {
   document.getElementById('crm-ov-stats').innerHTML = `<div class="crm-stage-strip">${statusChips}</div>
     <div class="muted" style="margin:8px 0 12px">共 ${counts.customers || 0} 个客户 · ${counts.projects || 0} 个项目 · 待跟进 ${counts.due || 0} 个${counts.overdue ? `（已逾期 ${counts.overdue}）` : ''}</div>`;
   const tools = document.getElementById('crm-ov-tools');
-  tools.innerHTML = `<div class="crm-ov-tabs">
-      <button type="button" class="crm-ov-tab${crmOvState.view === 'map' ? ' active' : ''}" data-ovview="map">地图视图</button>
-      <button type="button" class="crm-ov-tab${crmOvState.view === 'table' ? ' active' : ''}" data-ovview="table">表格视图</button>
-    </div>${crmCanEdit() ? '<button class="btn btn-ghost" id="crm-ov-jump">我的客户档案</button>' : ''}`;
+  // 只保留地图视图（表格视图已按需求移除）
+  tools.innerHTML = `${crmCanEdit() ? '<button class="btn btn-ghost" id="crm-ov-jump">我的客户档案</button>' : ''}`;
   const jump = document.getElementById('crm-ov-jump');
   if (jump) jump.onclick = () => { state.view = 'crm_customers'; renderApp(); };
-  tools.querySelectorAll('[data-ovview]').forEach((b) => {
-    b.onclick = () => {
-      const v = b.getAttribute('data-ovview');
-      if (v === crmOvState.view) return;
-      crmOvState.view = v;
-      localStorage.setItem(CRM_OV_VIEW_KEY, v);
-      tools.querySelectorAll('[data-ovview]').forEach((x) => x.classList.toggle('active', x.getAttribute('data-ovview') === v));
-      crmOvRenderBody(c, payload);
-    };
-  });
   crmOvRenderBody(c, payload);
 }
-async function renderCrmCustomers(c) {
-  c.innerHTML = `<h2>客户档案</h2>
+async function renderCrmCustomers(c) {  c.innerHTML = `<h2>客户档案</h2>
     <div class="card">
       <div class="grid-head">
         <div><b>我的客户档案</b><span class="muted">这里只显示本账号建档的客户（建档人即项目发起人，客户跟着建档人走）；跨账号协作请看「客户情况汇总」</span></div>
-        <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-cust-new">＋ 新建客户</button><button class="btn btn-ghost" id="crm-cust-jump">跟进记录</button>' : ''}</div>
+        <div class="grid-tools"><button class="btn btn-ghost" id="crm-cust-auto">索样自动建档（待核实）</button>${crmCanEdit() ? '<button class="btn btn-primary" id="crm-cust-new">＋ 新建客户</button><button class="btn btn-ghost" id="crm-cust-jump">跟进记录</button>' : ''}</div>
       </div>
       <div id="crm-cust-due"></div>
       <div id="crm-cust-host" class="muted">加载中…</div>
@@ -5375,6 +6599,8 @@ async function renderCrmCustomers(c) {
       </tr>`;
     }).join('')}</tbody></table></div>`;
   }
+  const autoBtn = document.getElementById('crm-cust-auto');
+  if (autoBtn) autoBtn.onclick = () => openSampleAutoModal(c);
   if (crmCanEdit()) {
     const jump = document.getElementById('crm-cust-jump');
     if (jump) jump.onclick = () => { state.view = 'crm_followups'; renderApp(); };
@@ -5395,8 +6621,57 @@ async function renderCrmCustomers(c) {
     };
   });
 }
+// 索样自动建档客户：待核实清单 + 一键清理（只清无跟进记录的）
+async function openSampleAutoModal(c) {
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = `<div class="modal" style="max-width:880px"><div class="modal-head"><strong>索样自动建档客户（待核实）</strong><button type="button" class="mini" data-close>✕</button></div>
+    <div class="modal-body"><div class="muted">加载中…</div></div></div>`;
+  document.body.appendChild(mask);
+  const bodyEl = mask.querySelector('.modal-body');
+  const close = () => mask.remove();
+  mask.querySelector('[data-close]').onclick = close;
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+  let list = [];
+  try { list = await api('/api/crm/sample-auto'); } catch (e) { bodyEl.innerHTML = `<span class="err">${esc(e.message)}</span>`; return; }
+  if (!list.length) { bodyEl.innerHTML = '<div class="empty">没有待核实的自动建档客户</div>'; return; }
+  const removable = list.filter((x) => x.followCount === 0).length;
+  const assignable = list.filter((x) => !x.creator && x.owner).length;
+  bodyEl.innerHTML = `<p class="muted" style="margin:0 0 10px">这些客户由索样申请自动建档（来源=官网索样）。负责人能对上系统账号时，客户只出现在该负责人的「客户档案」里；对不上账号的暂时共享（所有人可见）。清理只删除<b>没有任何跟进记录</b>的客户，已跟进的真实客户会保留。</p>
+    <div class="table-scroll"><table><thead><tr><th>客户名称</th><th>联系人</th><th>联系电话</th><th>负责人</th><th>可见范围</th><th>建档时间</th><th>跟进</th></tr></thead><tbody>
+    ${list.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b>${x.unmatched ? '<div class="muted" style="font-size:11px">销售经理未匹配到账号，请核实</div>' : ''}</td>
+      <td>${esc(x.contact || '—')}</td><td>${esc(x.phone || '—')}</td><td>${esc(x.owner || '—')}</td>
+      <td>${x.creator ? '<span class="muted">仅负责人可见</span>' : '<span style="color:#b45309">共享（所有人可见）</span>'}</td>
+      <td>${esc(String(x.createdAt || '').slice(0, 10) || '—')}</td><td>${x.followCount}</td>
+    </tr>`).join('')}</tbody></table></div>
+    <div class="modal-foot"><button type="button" class="btn btn-ghost" data-close>关闭</button>
+      ${crmCanEdit() ? `<button type="button" class="btn btn-ghost" id="sample-auto-assign"${assignable ? '' : ' disabled'}>归属到负责人名下 ${assignable} 条</button>` : ''}
+      ${crmCanEdit() ? `<button type="button" class="btn danger" id="sample-auto-clean"${removable ? '' : ' disabled'}>清理无跟进的 ${removable} 条</button>` : ''}
+    </div>`;
+  bodyEl.querySelectorAll('[data-close]').forEach((b) => { b.onclick = close; });
+  const assign = bodyEl.querySelector('#sample-auto-assign');
+  if (assign) assign.onclick = async () => {
+    try {
+      const r = await api('/api/crm/sample-auto/assign', { method: 'POST' });
+      toast(`已归属 ${r.updated} 条${r.unmatched ? `，${r.unmatched} 条负责人对不上账号仍为共享` : ''}`);
+      close();
+      openSampleAutoModal(c);
+    } catch (e) { toast(e.message, true); }
+  };
+  const clean = bodyEl.querySelector('#sample-auto-clean');
+  if (clean) clean.onclick = async () => {
+    if (!confirm(`确定删除 ${removable} 条无跟进记录的自动建档客户？删除后不可恢复。`)) return;
+    try {
+      const r = await api('/api/crm/sample-auto/cleanup', { method: 'POST' });
+      toast(`已清理 ${r.removed} 条，保留 ${r.kept} 条（有跟进记录）`);
+      close();
+      renderCrmCustomers(c);
+    } catch (e) { toast(e.message, true); }
+  };
+}
 function openCrmCustomerForm(c, customer, afterSave) {
-  const x = customer || { name: '', type: '', contact: '', phone: '', email: '', source: '', level: '', owner: '', status: '潜在', address: '', note: '' };
+  const x = customer || { name: '', type: '', contact: '', phone: '', email: '', source: '', level: '', owner: '', status: '潜在', address: '', province: '', note: '' };
   const refresh = () => (afterSave ? afterSave() : renderCrmCustomers(c));
   const card = document.getElementById('crm-cust-form-card');
   const host = document.getElementById('crm-cust-form-host');
@@ -5411,12 +6686,13 @@ function openCrmCustomerForm(c, customer, afterSave) {
       <label>客户类型<input name="客户类型" value="${esc(x.type)}" placeholder="如 饮品品牌 / 工厂 / 贸易商" /></label>
       <label>联系人<input name="联系人" value="${esc(x.contact)}" /></label>
       <label>联系电话<input name="联系电话" value="${esc(x.phone)}" placeholder="可含 + - ( )" /></label>
-      <label>邮箱<input name="邮箱" type="email" value="${esc(x.email)}" /></label>
+      <label>邮箱（选填）<input name="邮箱" type="email" value="${esc(x.email)}" placeholder="选填，如 name@company.com" /></label>
       <label>客户来源<select name="客户来源"><option value="" ${x.source ? '' : 'selected'}>未指定</option>${crmOpts(CRM_SOURCE_OPTIONS, x.source)}</select></label>
       <label>客户等级<select name="客户等级"><option value="" ${x.level ? '' : 'selected'}>未评级</option>${crmOpts(CRM_LEVEL_OPTIONS, x.level)}</select></label>
       <label>状态<select name="状态">${crmOpts(CRM_STATUS_OPTIONS, x.status)}</select></label>
       <label>负责人<input name="负责人" value="${esc(x.owner)}" /></label>
-      <label class="sales-col-span">地址<input name="地址" value="${esc(x.address)}" /></label>
+      <label>所在省份<select name="所在省份"><option value="">未指定（按地址自动识别）</option>${crmOpts(CRM_PROVINCE_OPTIONS, x.province)}</select></label>
+      <label class="sales-col-span">详细地址<input name="地址" value="${esc(x.address)}" placeholder="如 上海市浦东新区张江路 88 号；省份以上面勾选为准" /></label>
       <label class="sales-col-span">备注<textarea name="备注" rows="2">${esc(x.note)}</textarea></label>
     </form>
     <div class="form-actions"><button class="btn btn-primary" id="crm-cust-save">保存客户</button><button class="btn btn-ghost" id="crm-cust-cancel">取消</button></div>
@@ -5439,7 +6715,7 @@ async function renderCrmFollowups(c) {
   c.innerHTML = `<h2>跟进记录</h2>
     <div class="card">
       <div class="grid-head">
-        <div><b>跟进流水</b><span class="muted">每次沟通登记一条；填写「下次跟进日期」后到期会出现在待跟进提醒</span></div>
+        <div><b>跟进流水</b><span class="muted">每次沟通登记一条；「关联项目」列出该客户的项目与阶段，可一键跳到项目详情；填写「下次跟进日期」后到期会出现在待跟进提醒</span></div>
         <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-follow-new">＋ 登记跟进</button>' : ''}</div>
       </div>
       <div id="crm-follow-due"></div>
@@ -5453,18 +6729,35 @@ async function renderCrmFollowups(c) {
   }
   const { customers, followups, summary } = payload;
   document.getElementById('crm-follow-due').innerHTML = crmDueHtml(summary);
+  // 与「项目详情」打通：每条跟进显示该客户的项目与阶段，可一键跳到对应项目
+  let projects = [];
+  try { projects = (await api('/api/crm/projects')) || []; } catch (_) { projects = []; }
+  const projByCustomer = new Map();
+  projects.forEach((p) => {
+    if (!projByCustomer.has(p.customer)) projByCustomer.set(p.customer, []);
+    projByCustomer.get(p.customer).push(p);
+  });
   const rows = followups.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const host = document.getElementById('crm-follow-host');
   if (!rows.length) {
     host.innerHTML = '<div class="empty">还没有跟进记录</div>';
   } else {
-    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>跟进日期</th><th>客户</th><th>方式</th><th>跟进内容</th><th>下一步</th><th>下次跟进</th><th>负责人</th><th>操作</th></tr></thead><tbody>${rows.map((r) => `<tr>
-      <td>${esc(r.date)}</td><td><b>${esc(r.customer)}</b></td><td>${esc(r.way || '—')}</td>
+    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>跟进日期</th><th>客户</th><th>关联项目</th><th>方式</th><th>跟进内容</th><th>下一步</th><th>下次跟进</th><th>负责人</th><th>操作</th></tr></thead><tbody>${rows.map((r) => {
+      const ps = projByCustomer.get(r.customer) || [];
+      const projCell = ps.length
+        ? `${ps.slice(0, 2).map((p) => `<span class="crm-proj-chip">${esc(p.name)}${crmStageBadge(p.stage)}</span>`).join('')}${ps.length > 2 ? `<span class="muted"> 等 ${ps.length} 个</span>` : ''}`
+        : '<span class="muted">—</span>';
+      return `<tr>
+      <td>${esc(r.date)}</td><td><b>${esc(r.customer)}</b></td><td>${projCell}</td><td>${esc(r.way || '—')}</td>
       <td class="catalog-series-desc">${esc(r.content)}</td><td>${esc(r.nextStep || '—')}</td>
       <td>${r.next ? esc(r.next) : '<span class="muted">—</span>'}</td><td>${esc(r.owner || '—')}</td>
-      <td class="actions">${crmCanEdit() ? `<button class="mini" data-edit="${esc(r.id)}">编辑</button><button class="mini danger" data-del="${esc(r.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
-    </tr>`).join('')}</tbody></table></div>`;
+      <td class="actions">${ps.length ? `<button class="mini" data-project="${esc(r.customer)}">看项目</button>` : ''}${crmCanEdit() ? `<button class="mini" data-edit="${esc(r.id)}">编辑</button><button class="mini danger" data-del="${esc(r.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
+    </tr>`;
+    }).join('')}</tbody></table></div>`;
   }
+  host.querySelectorAll('[data-project]').forEach((b) => {
+    b.onclick = () => { state.crmProjectFocus = b.dataset.project; state.view = 'crm_projects'; renderApp(); };
+  });
   const newBtn = document.getElementById('crm-follow-new');
   if (newBtn) newBtn.onclick = () => openCrmFollowForm(c, null, customers, '');
   host.querySelectorAll('[data-edit]').forEach((b) => {
@@ -5505,7 +6798,9 @@ function openCrmFollowForm(c, record, customers, presetCustomer) {
     try {
       await api(record ? `/api/crm/followups/${record.id}` : '/api/crm/followups', { method: record ? 'PUT' : 'POST', body });
       toast('跟进已保存'); card.classList.add('hidden');
-      if (state.view === 'crm_followups') renderCrmFollowups(c); else renderCrmCustomers(c);
+      if (state.view === 'crm_followups') renderCrmFollowups(c);
+      else if (state.view === 'crm_projects') renderCrmProjects(c);
+      else renderCrmCustomers(c);
     } catch (e) {
       document.getElementById('crm-follow-err').textContent = e.message; btn.disabled = false;
     }
@@ -5542,7 +6837,7 @@ async function renderCrmProjects(c) {
   c.innerHTML = `<h2>项目详情</h2>
     <div class="card">
       <div class="grid-head">
-        <div><b>项目与阶段推进</b><span class="muted">阶段：初次接触 → 需求确认 → 报价中 → 打样中 → 谈判中 → 已成交；可逐档推进、退回或标记搁置</span></div>
+        <div><b>项目与阶段推进</b><span class="muted">阶段：初次接触 → 需求确认 → 报价中 → 打样中 → 谈判中 → 已成交；每行显示该客户最近一次跟进，可点「登记跟进」直接落到跟进记录</span></div>
         <div class="grid-tools">${crmCanEdit() ? '<button class="btn btn-primary" id="crm-proj-new">＋ 新建项目</button>' : ''}</div>
       </div>
       <div id="crm-proj-stats"></div>
@@ -5551,36 +6846,55 @@ async function renderCrmProjects(c) {
     <div class="card hidden" id="crm-proj-form-card"><div id="crm-proj-form-host"></div></div>`;
   let projects = [];
   let customers = [];
+  let followups = [];
   try {
-    const res = await Promise.all([api('/api/crm/projects'), api('/api/crm/customers/all')]);
+    const res = await Promise.all([
+      api('/api/crm/projects'),
+      api('/api/crm/customers/all'),
+      api('/api/crm/followups').catch(() => []),
+    ]);
     projects = res[0] || [];
     customers = res[1] || [];
+    followups = res[2] || [];
   } catch (e) {
     document.getElementById('crm-proj-host').innerHTML = `<span class="err">${esc(e.message)}</span>`;
     return;
   }
+  const latestFollow = crmLatestMap(followups);
+  const followCount = new Map();
+  followups.forEach((r) => followCount.set(r.customer, (followCount.get(r.customer) || 0) + 1));
   document.getElementById('crm-proj-stats').innerHTML = crmProjectStatsHtml(projects);
   const host = document.getElementById('crm-proj-host');
   if (!customers.length) {
     host.innerHTML = '<div class="empty">还没有客户档案，请先在「客户档案」建档后再创建项目</div>';
     return;
   }
+  const focus = state.crmProjectFocus || '';
+  const list = focus ? projects.filter((p) => p.customer === focus) : projects.slice();
   if (!projects.length) {
     host.innerHTML = '<div class="empty">还没有项目，点击「新建项目」录入第一条商机</div>';
   } else {
-    const rows = projects.slice().sort((a, b) => {
+    const rows = list.slice().sort((a, b) => {
       const ai = CRM_PROJECT_STAGES.indexOf(a.stage);
       const bi = CRM_PROJECT_STAGES.indexOf(b.stage);
       if (ai !== bi) return ai - bi;
       return String(a.expectDate || '9999').localeCompare(String(b.expectDate || '9999'));
     });
-    host.innerHTML = `<div class="table-scroll"><table><thead><tr><th>项目名称</th><th>客户</th><th>阶段</th><th>预计金额</th><th>预计成交</th><th>负责人</th><th>阶段变更</th><th>操作</th></tr></thead><tbody>${rows.map((p) => {
+    const focusBar = focus
+      ? `<div class="crm-link-bar">只看客户 <b>${esc(focus)}</b> 的项目（${list.length} 个）<button type="button" class="mini" id="crm-proj-focus-clear">查看全部项目</button></div>`
+      : '';
+    host.innerHTML = `${focusBar}<div class="table-scroll"><table><thead><tr><th>项目名称</th><th>客户</th><th>阶段</th><th>预计金额</th><th>预计成交</th><th>负责人</th><th>最近跟进</th><th>阶段变更</th><th>操作</th></tr></thead><tbody>${rows.map((p) => {
       const idx = CRM_PROJECT_STAGES.indexOf(p.stage);
       const canPrev = idx > 0;
       const canNext = idx >= 0 && idx < CRM_PROJECT_STAGES.length - 1;
       const moves = crmCanEdit()
         ? `<button class="mini" data-prev="${esc(p.id)}" ${canPrev ? '' : 'disabled'}>← 退回</button><button class="mini" data-next="${esc(p.id)}" ${canNext ? '' : 'disabled'}>推进 →</button>`
         : '';
+      const lf = latestFollow.get(p.customer);
+      const total = followCount.get(p.customer) || 0;
+      const lfCell = lf
+        ? `<div>${esc(lf.date)}<span class="muted"> · 共 ${total} 次</span></div><div class="muted" style="font-size:11px">${esc(lf.way || '')}${lf.content ? ' · ' + esc(String(lf.content).slice(0, 16)) : ''}</div>`
+        : '<span class="muted">暂无跟进</span>';
       return `<tr>
         <td><b>${esc(p.name)}</b>${p.note ? `<div class="muted" style="font-size:11px">${esc(p.note)}</div>` : ''}</td>
         <td>${esc(p.customer)}</td>
@@ -5588,13 +6902,19 @@ async function renderCrmProjects(c) {
         <td>${crmMoney(p.amount, p.currency)}</td>
         <td>${p.expectDate ? esc(p.expectDate) : '<span class="muted">—</span>'}</td>
         <td>${esc(p.owner || '—')}</td>
+        <td>${lfCell}</td>
         <td>${p.stageAt ? esc(String(p.stageAt).slice(0, 10)) : '<span class="muted">—</span>'}</td>
-        <td class="actions">${moves}${crmCanEdit() ? `<button class="mini" data-edit="${esc(p.id)}">编辑</button><button class="mini danger" data-del="${esc(p.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
+        <td class="actions">${moves}${crmCanEdit() ? `<button class="mini" data-follow-of="${esc(p.customer)}">登记跟进</button><button class="mini" data-edit="${esc(p.id)}">编辑</button><button class="mini danger" data-del="${esc(p.id)}">删除</button>` : '<span class="muted">只读</span>'}</td>
       </tr>`;
     }).join('')}</tbody></table></div>`;
   }
   const newBtn = document.getElementById('crm-proj-new');
   if (newBtn) newBtn.onclick = () => openCrmProjectForm(c, null, customers);
+  const focusClear = document.getElementById('crm-proj-focus-clear');
+  if (focusClear) focusClear.onclick = () => { state.crmProjectFocus = ''; renderCrmProjects(c); };
+  host.querySelectorAll('[data-follow-of]').forEach((b) => {
+    b.onclick = () => openCrmFollowForm(c, null, customers, b.dataset.followOf);
+  });
   host.querySelectorAll('[data-edit]').forEach((b) => {
     b.onclick = () => openCrmProjectForm(c, projects.find((p) => p.id === b.dataset.edit), customers);
   });

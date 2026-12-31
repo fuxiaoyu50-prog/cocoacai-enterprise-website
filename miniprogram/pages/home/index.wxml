@@ -1,0 +1,32 @@
+<view class="wrap">
+  <view class="hero">
+    <text class="hero-kicker">AMAZON SUPERFOOD</text>
+    <text class="hero-title">氧芙森林</text>
+    <text class="hero-sub">巴西莓 · 马黛茶 · 针叶樱桃\n亚马逊超级食物原料供应</text>
+  </view>
+
+  <view class="card">
+    <view class="entry" bindtap="goOrder">
+      <view>
+        <text class="entry-title">申请样品</text>
+        <text class="entry-desc">填写需求与收货信息，1 个工作日内确认</text>
+      </view>
+      <text class="entry-arrow">›</text>
+    </view>
+    <view class="divider"></view>
+    <view class="entry" bindtap="goStatus">
+      <view>
+        <text class="entry-title">查询发货进度</text>
+        <text class="entry-desc">凭系统编码或下单手机号查看运单</text>
+      </view>
+      <text class="entry-arrow">›</text>
+    </view>
+  </view>
+
+  <view class="card tips">
+    <text class="tips-title">索样说明</text>
+    <text class="tips-item">· 首次样品免费，运费到付，全程 -18℃ 冷链</text>
+    <text class="tips-item">· 建议先与销售经理沟通，在其协助下索样测试</text>
+    <text class="tips-item">· 销售经理：{{managers}}</text>
+  </view>
+</view>
