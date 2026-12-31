@@ -641,8 +641,42 @@ const apiInflight = new Map();
 const API_GET_TTL = 4000;
 function invalidateApiCache() { apiGetCache.clear(); apiInflight.clear(); }
 
+// ---------- 防重复提交 ----------
+// 管理端每次写操作带 request_id（按「接口 + 提交内容」生成，同一分钟内相同内容视为同一次提交），
+// 配合并发去重：卡顿连点或多标签重复点击只会真正执行一次。
+const apiWriteInflight = new Map();
+function stableStringify(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
+  return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
+}
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+function requestFingerprint(method, path, body) {
+  const rest = { ...body };
+  delete rest.request_id;
+  return 'r' + hashStr(`${method} ${path} ${stableStringify(rest)}`) + '-' + Math.floor(Date.now() / 60000).toString(36);
+}
 async function api(path, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
+  if (method !== 'GET' && opts.body && typeof opts.body === 'object' && opts.idempotent !== false) {
+    const body = { ...opts.body };
+    if (!body.request_id) body.request_id = requestFingerprint(method, path, body);
+    const inKey = `${method} ${path} ${body.request_id}`;
+    const running = apiWriteInflight.get(inKey);
+    if (running) return running;
+    invalidateApiCache();
+    const nextOpts = { ...opts, body };
+    const task = apiRaw(path, nextOpts, method).finally(() => {
+      apiWriteInflight.delete(inKey);
+      invalidateApiCache();
+    });
+    apiWriteInflight.set(inKey, task);
+    return task;
+  }
   const cacheable = method === 'GET' && !opts.noCache;
   if (cacheable) {
     const hit = apiGetCache.get(path);

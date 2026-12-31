@@ -306,7 +306,12 @@ route('POST', '/api/pickup/batch', h(async (req, res) => {
   if (!user) return;
   try {
     const body = await readBody(req);
-    send(res, 200, await data.createPickupRows(body.rows, user.username));
+    const rid = String(body.request_id || '').trim();
+    const ck = rid ? `${user.username}|pickup|batch|${rid}` : '';
+    if (ck) { const hit = idemGet(ck); if (hit) return send(res, 200, { ...hit, idempotent: true }); }
+    const result = await data.createPickupRows(body.rows, user.username);
+    if (ck) idemSet(ck, result);
+    send(res, 200, result);
   } catch (e) { send(res, 400, { error: e.message }); }
 }));
 route('PUT', '/api/pickup/:id', (req, res, id) => updateHandler(req, res, 'pickup', id, 'pickup'));
@@ -1228,10 +1233,35 @@ async function listHandler(req, res, key, perm) {
   if (!user) return;
   try { send(res, 200, await data.listTable(key)); } catch (e) { send(res, 500, { error: e.message }); }
 }
+// 管理端提交幂等：前端每次提交带 request_id，同一用户 + 同一接口 + 同一 id 只真正执行一次，
+// 重复提交（卡顿连点、网络重发）直接返回首次结果，不会重复建单。
+const idemStore = new Map();
+const IDEM_TTL = Number(process.env.IDEM_TTL_MS || 10 * 60 * 1000);
+const IDEM_MAX = 500;
+function idemGet(k) {
+  const hit = idemStore.get(k);
+  if (!hit) return null;
+  if (Date.now() - hit.at > IDEM_TTL) { idemStore.delete(k); return null; }
+  return hit.result;
+}
+function idemSet(k, result) {
+  if (idemStore.size >= IDEM_MAX) idemStore.delete(idemStore.keys().next().value);
+  idemStore.set(k, { at: Date.now(), result });
+}
+
 async function createHandler(req, res, key, perm) {
   const user = await requirePerm(req, res, perm);
   if (!user) return;
-  try { send(res, 200, await data.createRow(key, await readBody(req), user.username)); } catch (e) { send(res, 400, { error: e.message }); }
+  try {
+    const body = await readBody(req);
+    const rid = String(body.request_id || '').trim();
+    delete body.request_id;
+    const ck = rid ? `${user.username}|${key}|create|${rid}` : '';
+    if (ck) { const hit = idemGet(ck); if (hit) return send(res, 200, { ...hit, idempotent: true }); }
+    const result = await data.createRow(key, body, user.username);
+    if (ck) idemSet(ck, result);
+    send(res, 200, result);
+  } catch (e) { send(res, 400, { error: e.message }); }
 }
 async function updateHandler(req, res, key, id, perm) {
   const user = await requirePerm(req, res, perm);
@@ -1249,7 +1279,12 @@ async function batchCreateHandler(req, res, key, perm) {
   if (!user) return;
   try {
     const body = await readBody(req);
-    send(res, 200, await data.batchCreateRows(key, body.rows, user.username));
+    const rid = String(body.request_id || '').trim();
+    const ck = rid ? `${user.username}|${key}|batch|${rid}` : '';
+    if (ck) { const hit = idemGet(ck); if (hit) return send(res, 200, { ...hit, idempotent: true }); }
+    const result = await data.batchCreateRows(key, body.rows, user.username);
+    if (ck) idemSet(ck, result);
+    send(res, 200, result);
   } catch (e) { send(res, 400, { error: e.message }); }
 }
 
