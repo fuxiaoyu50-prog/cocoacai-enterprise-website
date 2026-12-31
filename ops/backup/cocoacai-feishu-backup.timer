@@ -1,0 +1,11 @@
+[Unit]
+Description=每日 03:30 触发飞书业务表备份
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=cocoacai-feishu-backup.service
+
+[Install]
+WantedBy=timers.target

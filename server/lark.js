@@ -199,6 +199,28 @@ async function listRecords(tableId, opts) {
   return (await running).slice();
 }
 
+// 原始记录（备份专用）：保留附件 file_token、多选原值、创建/更新时间，不做前端归一化
+async function listRecordsRaw(tableId) {
+  const out = [];
+  let pageToken = '';
+  for (;;) {
+    const qs = new URLSearchParams({ page_size: '500' });
+    if (pageToken) qs.set('page_token', pageToken);
+    const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/records?${qs.toString()}`);
+    for (const it of data.items || []) {
+      out.push({
+        record_id: it.record_id,
+        fields: it.fields || {},
+        created_time: it.created_time || 0,
+        last_modified_time: it.last_modified_time || 0,
+      });
+    }
+    if (!data.has_more) break;
+    pageToken = data.page_token;
+  }
+  return out;
+}
+
 // 列出数据表字段名（用于幂等新增字段）
 async function listFields(tableId) {
   const data = await request(`/bitable/v1/apps/${APP_TOKEN}/tables/${tableId}/fields?page_size=200`);
@@ -372,7 +394,7 @@ async function downloadMedia(fileToken) {
 }
 
 module.exports = {
-  listRecords, getRecord, getRawFields, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
+  listRecords, listRecordsRaw, getRecord, getRawFields, createRecord, updateRecord, deleteRecord, createTable, listFields, createField,
   batchCreate, batchDelete, toCell, clearCache, uploadMedia, downloadMedia,
   RUNTIME, assertWritable,
 };

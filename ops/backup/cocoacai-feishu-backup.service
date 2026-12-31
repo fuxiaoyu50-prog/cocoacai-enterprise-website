@@ -1,0 +1,17 @@
+[Unit]
+Description=氧芙森林 飞书多维表格每日备份（P0-5）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=cocoacai
+Group=cocoacai
+WorkingDirectory=/srv/cocoacai/current
+EnvironmentFile=/etc/cocoacai/backup.env
+ExecStart=/usr/bin/node /srv/cocoacai/current/ops/backup/feishu-backup.js
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# 失败靠飞书群告警，不做无限重启
+StartLimitBurst=1

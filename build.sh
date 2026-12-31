@@ -19,6 +19,11 @@ cp -r app/. dist/public/app/ 2>/dev/null || true
 mkdir -p dist/public/shop
 cp -r shop/. dist/public/shop/ 2>/dev/null || true
 
+# 飞书备份 / 恢复演练脚本（P0-5）：随版本发布，systemd timer 调用 current 下的脚本
+mkdir -p dist/ops/backup
+cp ops/backup/*.js dist/ops/backup/
+cp ops/backup/*.service ops/backup/*.timer dist/ops/backup/ 2>/dev/null || true
+
 for required in dist/server.js dist/run.sh dist/public/index.html; do
   if [ ! -f "$required" ]; then
     echo "missing required runtime file: $required" >&2

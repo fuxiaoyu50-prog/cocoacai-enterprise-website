@@ -34,6 +34,20 @@ ln -sf /etc/nginx/sites-available/cocoacai.conf /etc/nginx/sites-enabled/cocoaca
 rm -f /etc/nginx/sites-enabled/default
 nginx -t || die "Nginx 配置校验失败"
 
+# 飞书备份定时任务（P0-5）：单元随发布更新，凭据在 /etc/cocoacai/backup.env（600，缺失时先用 RESTORE/备份脚本手工验证）
+if [ -f "${SRC}/ops/backup/cocoacai-feishu-backup.service" ]; then
+  install -d -m 700 -o "$APP_USER" -g "$APP_USER" /var/backups/cocoacai/feishu
+  install -m 644 "${SRC}/ops/backup/cocoacai-feishu-backup.service" /etc/systemd/system/cocoacai-feishu-backup.service
+  install -m 644 "${SRC}/ops/backup/cocoacai-feishu-backup.timer" /etc/systemd/system/cocoacai-feishu-backup.timer
+  install -d -m 750 /etc/cocoacai
+  if [ ! -f /etc/cocoacai/backup.env ]; then
+    install -m 600 -o root -g root "${SRC}/ops/backup/backup.env.example" /etc/cocoacai/backup.env
+    log "已生成 /etc/cocoacai/backup.env 模板，请填入飞书凭据与告警 Webhook 后再启用 timer"
+  fi
+  systemctl daemon-reload
+  systemctl enable cocoacai-feishu-backup.timer >/dev/null 2>&1 || true
+fi
+
 log "切换软链并重启"
 ln -sfn "$REL" "${APP_ROOT}/current"
 systemctl daemon-reload
